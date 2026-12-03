@@ -21,6 +21,7 @@ const demo = {
   ].map((c, i) => ({ path: "demo" + i, name: c[0], game: c[1], duration: c[2], size: c[3], recording: !!c[4], mtime: Date.now() / 1000 - i * 5400,
     favorite: i === 0 || i === 3, markers: i === 0 ? [5.5, 18.2, 33] : [],
     voices: i === 0 ? [{ name: "Вася", s: 2, e: 4.5 }, { name: "Петя", s: 6, e: 9 }, { name: "Вася", s: 12, e: 13.2 }, { name: "Петя", s: 12.8, e: 16 }, { name: "Вася", s: 24, e: 29 }] : [],
+    shown_game: ["P3R", "", "", "", "", ""][i], desk: i === 2 || i === 5, people: i === 2 ? ["Вася", "Петя", "Лёша"] : [],
     voices_off: i === 0 ? ["Вася"] : [], tags: [["босс"], [], [], ["эйс", "смешное"], ["эйс"], []][i] })),
 };
 const demoApi = {
@@ -274,6 +275,34 @@ window.onBackendEvent = (kind, data) => {
 
 // ---------------------------------------------------------------- клипы
 
+// Подпись в углу превью: название игры, которая была на экране, — или «запись» и кто сидел со мной в Discord,
+// если на экране часто был рабочий стол или Discord. У старых клипов, где это не запомнено, — по папке игры.
+const DESK_FOLDERS = ["рабочий стол", "discord"];
+function clipLabel(clip) {
+  const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? clip.game : "";
+  const game = clip.desk ? "" : clip.shown_game || folder;
+  const el = document.createElement("span");
+  el.className = "badge badge-rec";
+  if (game) {
+    el.textContent = game;
+    el.title = "Игра: " + game;
+    return el;
+  }
+  if (!clip.desk && !clip.recording && !(clip.game && DESK_FOLDERS.includes(clip.game.toLowerCase()))) return null;
+  const word = document.createElement("b");
+  word.textContent = "запись";
+  el.appendChild(word);
+  const people = clip.people || [];
+  if (people.length) {
+    const who = document.createElement("span");
+    who.className = "badge-people";
+    who.textContent = people.join(", ");
+    el.appendChild(who);
+    el.title = "В Discord со мной: " + people.join(", ");
+  }
+  return el;
+}
+
 const thumbObserver = new IntersectionObserver((entries) => {
   entries.forEach((entry) => {
     if (!entry.isIntersecting) return;
@@ -339,7 +368,9 @@ function renderClips() {
     thumb.className = "thumb";
     thumb.dataset.path = clip.path;
     thumb.title = "Смотреть и обрезать";
-    thumb.innerHTML = '<span class="play"></span><span class="badge badge-time" hidden></span>' + (clip.recording ? '<span class="badge badge-rec">запись</span>' : "");
+    thumb.innerHTML = '<span class="play"></span><span class="badge badge-time" hidden></span>';
+    const label = clipLabel(clip);
+    if (label) thumb.appendChild(label);
     if (clip.duration != null) { const b = thumb.querySelector(".badge-time"); b.textContent = fmtDuration(clip.duration); b.hidden = false; }
     if (clip.markers && clip.markers.length) {
       const m = document.createElement("span");

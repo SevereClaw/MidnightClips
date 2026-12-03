@@ -15,7 +15,7 @@ from midnightclips.media import MediaServer
 from midnightclips.presets import KEYS as PRESET_KEYS, VIDEO_KEYS, Presets
 from midnightclips.sounds import EVENTS as SOUND_EVENTS, SoundBank
 from midnightclips.toast import Toast
-from midnightclips import storage
+from midnightclips import activity, storage
 from midnightclips import syv
 from midnightclips import tools as clip_tools
 from midnightclips.tools import ClipTools
@@ -59,6 +59,8 @@ class App:
                 self.external.add(os.path.normcase(os.path.abspath(piece["path"])))
         self.media = MediaServer(self.allowed)
         self.mover = storage.Mover(self.on_move_event)
+        self.activity = activity.Activity()   # игра или рабочий стол на экране — для подписи на превью
+        self._exe_names = {}
         self.syv = syv.Link()   # Steal Your Voice: мьют, эффект голоса и пресеты — в меню поверх игры
         self.tools = ClipTools(self.cfg, self.ffmpeg, os.path.join(cache_dir(), "tools"), self.on_tool_event,
                                self.log_path)
@@ -159,6 +161,37 @@ class App:
         threading.Thread(target=self.update_loop, daemon=True, name="updater").start()
         threading.Thread(target=self.cleanup_loop, daemon=True, name="cleanup").start()
         threading.Thread(target=self.syv_mic_loop, daemon=True, name="syv-mic").start()
+        threading.Thread(target=self.activity_loop, daemon=True, name="activity").start()
+
+    def activity_loop(self):
+        """Раз в пару секунд — что сейчас попадает в запись: игра или рабочий стол / Discord.
+        По этому на превью клипа пишется название игры или «запись»."""
+        while not self.quitting:
+            try:
+                if self.recorder.state == "on":
+                    self.activity.add(time.time(), self.game_on_screen())
+            except Exception:
+                pass
+            time.sleep(activity.INTERVAL)
+
+    def game_on_screen(self):
+        """Имя игры, которая сейчас в записи, или "" — на экране не игра."""
+        names = lambda key: {n.strip().lower() for n in str(self.cfg[key] or "").replace(";", ",").split(",") if n.strip()}
+        include, exclude = names("game_include"), names("game_exclude")
+        front = winutil.foreground_app()
+        if front:   # как пишется имя программы (P3R, а не p3r) — берём из активного окна
+            self._exe_names[front.lower()] = front
+        rec = self.recorder
+        exe = ""
+        if rec.window_active:   # пишется окно программы — на видео оно, что бы ни было в фокусе
+            exe = ((rec._game_exe if self.cfg["capture_target"] == "game" else self.cfg["window_exe"]) or "").lower()
+            if exe in exclude or (exe in winutil.NOT_GAMES and exe not in include):
+                exe = ""
+        else:
+            found = winutil.detect_game(include, exclude)
+            exe = found[0] if found else ""
+        stem = os.path.splitext(exe)[0]
+        return self._exe_names.get(stem, stem)
 
     def syv_mic_loop(self):
         """Какое устройство у Steal Your Voice микрофон: с него пишется дорожка «Голос без эффекта».
@@ -308,6 +341,8 @@ class App:
         start, end = span
         reply = syv.call("voices", timeout=3.0, since=start, until=end)
         voices = (reply or {}).get("voices") or []
+        # кто сидел со мной в канале (новые Steal Your Voice присылают всех, старые — только тех, кто говорил)
+        people = [str(n) for n in (reply or {}).get("members") or [] if str(n).strip()]
         out = []
         for v in voices:
             try:
@@ -316,8 +351,14 @@ class App:
                 continue
             if e - s >= 0.05:
                 out.append({"name": v.get("name") or "Друг", "s": s, "e": e})
+        for v in out:
+            if v["name"] not in people:
+                people.append(v["name"])
         if out:
             self.library.set_voices(path, out)
+        if people:
+            self.library.set_people(path, people)
+        if out or people:
             self.push("clip_meta", {"path": path})
 
     def gate_for(self, path):
@@ -842,6 +883,11 @@ class App:
         if kind == "saved":
             if payload.get("markers"):
                 self.library.set_markers(payload["path"], payload["markers"])
+            now = time.time()
+            since, until = payload.get("span") or (now - float(payload.get("seconds") or 0), now)
+            summary = self.activity.summary(since, until)
+            if summary:   # что было на экране: игра — её имя на превью, рабочий стол / Discord — «запись»
+                self.library.set_activity(payload["path"], summary)
             if payload.get("span"):   # кто говорил в Discord за время клипа — у Steal Your Voice
                 threading.Thread(target=self.attach_voices, args=(payload["path"], payload["span"]), daemon=True).start()
             threading.Thread(target=self.run_cleanup, daemon=True).start()

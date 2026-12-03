@@ -78,6 +78,10 @@ jobs:
         run: python tests/test_montage.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить подпись на превью (игра или «запись» с друзьями)
+        run: python tests/test_activity.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить связь со Steal Your Voice
         run: python tests/test_syv_win.py
         env:
