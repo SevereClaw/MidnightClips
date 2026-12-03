@@ -22,7 +22,7 @@ jobs:
           (Get-Content midnightclips/__init__.py) -replace '__version__ = ".*"', '__version__ = "0.1.${{ github.run_number }}"' | Set-Content midnightclips/__init__.py
           Get-Content midnightclips/__init__.py
       - name: Виртуальная звуковая карта (для проверки звука)
-        uses: LABSN/sound-ci-helpers@v1
+        uses: LABSN/sound-ci-helpers@d08c889a7bba7d9b1b059f8f76dac4672ea3a9cf   # v1 от 28.11: в новой версии другой драйвер, и движок слышит тишину
         continue-on-error: true
       - uses: ilammy/msvc-dev-cmd@v1
       - name: Скачать FFmpeg (программа и библиотеки для движка)
