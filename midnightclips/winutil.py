@@ -201,6 +201,19 @@ def known_games():
     return paths
 
 
+def looks_like_engine_game(exe, path):
+    """Игра на Unreal Engine или Unity — по устройству папки, где бы она ни стояла (например, C:\\Strinova).
+    Такие игры часто стоят вне папок Steam и «Games», и в оконном режиме иначе не распознаются."""
+    if exe.endswith("-shipping.exe") or "\\binaries\\win64\\" in path:   # Unreal Engine
+        return exe not in ("unrealeditor.exe", "ue4editor.exe", "crashreportclient.exe")
+    folder = os.path.dirname(path)
+    stem = os.path.splitext(exe)[0]
+    try:   # Unity: рядом UnityPlayer.dll или папка «<имя>_Data»
+        return os.path.isfile(os.path.join(folder, "unityplayer.dll")) or os.path.isdir(os.path.join(folder, stem + "_data"))
+    except (OSError, ValueError):
+        return False
+
+
 def is_game(exe, path, fullscreen, include=(), exclude=()):
     """Похоже ли окно на игру. exe — имя файла, path — полный путь (оба в нижнем регистре),
     fullscreen — окно без рамки во весь монитор."""
@@ -211,6 +224,8 @@ def is_game(exe, path, fullscreen, include=(), exclude=()):
     if exe in NOT_GAMES or "\\launcher\\" in path or "\\windows\\system32\\" in path:
         return False
     if any(mark in path for mark in GAME_DIRS) or path in known_games():
+        return True
+    if looks_like_engine_game(exe, path):
         return True
     return bool(fullscreen)
 

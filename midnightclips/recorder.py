@@ -790,8 +790,11 @@ class Recorder:
         game = game.lower()
         own = os.path.basename(sys.executable).lower()
         gains = {k: (vol / 100.0 if on else 0.0) for k, (on, vol) in rows.items() if not k.startswith("@")}
-        if "@game" in rows and game and game not in gains:
-            gains[game] = rows["@game"][1] / 100.0 if rows["@game"][0] else 0.0
+        if game and game not in gains:
+            # «Игра» пишется по умолчанию (так её и показывают настройки и меню), даже если выключатель
+            # ни разу не трогали. Раньше без строки «@game» в режиме «только отмеченные» игра молчала.
+            on, vol = rows.get("@game", (True, 100))
+            gains[game] = vol / 100.0 if on else 0.0
         include_parent = False
         if "@self" in rows or specific:
             on, vol = rows.get("@self", (True, 100))
