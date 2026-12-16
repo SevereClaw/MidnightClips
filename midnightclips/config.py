@@ -89,6 +89,7 @@ DEFAULTS = {
     "discord_webhook": "",      # ссылка вебхука первого канала (из старых версий — единственного)
     "discord_channels": "",     # каналы для отправки: JSON [{"name": "клипы", "url": "https://discord.com/api/webhooks/…"}]
     "discord_channel": "",      # ссылка канала, выбранного в прошлый раз
+    "discord_bot_token": "",    # токен своего бота Discord: показать серверы и каналы, вебхуки делаются сами
     "discord_limit_mb": 10,     # предел размера файла при сжатии и отправке
     "clean_voice": True,        # микрофон с шины Voicemeeter + эффекты Steal Your Voice: писать и голос без эффекта
     "syv_mic_device": "",       # какое устройство у Steal Your Voice микрофон (узнаётся у него само)

@@ -81,6 +81,21 @@ const demoApi = {
   send_clips: async (paths, channel) => paths.map((p) => ({ id: demoJob(p, "send", channel), path: p })),
   clip_jobs: async () => [],
   webhook_name: async () => "клипы-" + Math.floor(Math.random() * 90 + 10),
+  discord_bot: async (token) => {
+    if (token !== null && token !== undefined) demo.settings.discord_bot_token = token;
+    if (!demo.settings.discord_bot_token) return { error: "Вставьте токен бота." };
+    const known = channelsList().map((c) => c.url);
+    return { name: "MidnightBot", invite: "https://discord.com/oauth2/authorize?client_id=1&scope=bot&permissions=536871936",
+      servers: [{ id: "1", name: "Наш сервер", error: "", channels: [{ id: "11", name: "клипы", url: known[0] || "" }, { id: "12", name: "мемы", url: "" }, { id: "13", name: "общий", url: "" }] },
+        { id: "2", name: "Чужой сервер", error: "У бота нет права «Управлять вебхуками» на этом сервере — каналы видно, но добавить их не выйдет.", channels: [{ id: "21", name: "general", url: "" }] }] };
+  },
+  discord_bot_add: async (id, name) => {
+    const list = channelsList(), url = "https://discord.com/api/webhooks/" + id + "/demo";
+    if (!list.some((c) => c.url === url)) list.push({ name, url });
+    demo.settings.discord_channels = JSON.stringify(list);
+    return { url, name, channels: demo.settings.discord_channels };
+  },
+  open_discord_invite: async () => true,
   cancel_job: async (id) => { demoCancel.add(id); return true; },
 };
 let demoJobs = 0;
@@ -1472,7 +1487,80 @@ async function saveChannels() {
   Object.assign(settings, values);
   syncChannelSelect();
   applySettings(await api.set_settings(values));
+  drawBot();   // отметки «уже добавлен» у каналов бота
 }
+// бот Discord: серверы и каналы, вебхук канала — одним нажатием
+let botData = null;
+async function loadBot(token) {
+  $("btnBot").disabled = true;
+  $("botError").hidden = true;
+  const data = await api.discord_bot(token === undefined ? null : token);
+  $("btnBot").disabled = false;
+  if (!data || data.error) {
+    botData = null;
+    $("botInfo").hidden = true;
+    $("botServers").innerHTML = "";
+    if (token !== undefined || settings.discord_bot_token) { $("botError").textContent = (data && data.error) || "Не вышло"; $("botError").hidden = false; }
+    return;
+  }
+  botData = data;
+  drawBot();
+}
+function drawBot() {
+  const box = $("botServers");
+  box.innerHTML = "";
+  if (!botData) return;
+  $("botInfo").hidden = false;
+  $("botStatus").textContent = "Бот " + botData.name + (botData.servers.length ? " · серверов: " + botData.servers.length : " пока ни на одном сервере");
+  const have = new Set(channelsList().map((c) => c.url));
+  botData.servers.forEach((srv) => {
+    const block = document.createElement("div");
+    block.className = "bot-server";
+    const title = document.createElement("h3");
+    title.textContent = srv.name;
+    block.appendChild(title);
+    if (srv.error) {
+      const warn = document.createElement("small");
+      warn.className = "warn"; warn.textContent = srv.error;
+      block.appendChild(warn);
+    }
+    const list = document.createElement("div");
+    list.className = "bot-channels";
+    srv.channels.forEach((ch) => {
+      const btn = document.createElement("button");
+      const added = !!ch.url && have.has(ch.url);
+      btn.className = "bot-channel" + (added ? " is-added" : "");
+      btn.textContent = (added ? "✓ # " : "＋ # ") + ch.name;
+      btn.title = added ? "Уже в списке каналов" : ch.url ? "В канале уже есть вебхук — добавить его" : "Создать вебхук и добавить канал";
+      if (!added) btn.onclick = async () => {
+        btn.disabled = true;
+        const res = await api.discord_bot_add(ch.id, ch.name);
+        if (!res || res.error) {
+          btn.disabled = false;
+          $("botError").textContent = (res && res.error) || "Не вышло"; $("botError").hidden = false;
+          return;
+        }
+        ch.url = res.url;
+        settings.discord_channels = res.channels;
+        settings.discord_webhook = (channelsList()[0] || { url: "" }).url;
+        renderChannels();
+        drawBot();
+      };
+      list.appendChild(btn);
+    });
+    if (!srv.channels.length) {
+      const none = document.createElement("small");
+      none.textContent = "Текстовых каналов не видно";
+      list.appendChild(none);
+    }
+    block.appendChild(list);
+    box.appendChild(block);
+  });
+}
+$("btnBot").onclick = () => loadBot($("botToken").value.trim());
+$("botToken").addEventListener("keydown", (e) => { if (e.key === "Enter") loadBot($("botToken").value.trim()); });
+$("btnBotInvite").onclick = () => { if (botData) api.open_discord_invite(botData.invite); };
+
 $("btnAddChannel").onclick = () => {
   chanRows.push({ name: "", url: "" });
   drawChannelRows();
@@ -2428,6 +2516,8 @@ async function init() {
   loadPresets();
   renderDrives();
   renderSyv();
+  $("botToken").value = settings.discord_bot_token || "";
+  if (settings.discord_bot_token) loadBot();
   loadMontage();
   ((await api.clip_jobs()) || []).forEach((j) => { if (j.action === "send") sendUpsert({ ...j, stage: "В очереди…", percent: null }); });
   const options = await api.get_options();

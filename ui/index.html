@@ -271,6 +271,16 @@
 
       <div class="panel">
         <h2>Discord</h2>
+        <div class="row row-top"><span>Бот Discord
+          <small>Вставьте токен своего бота — программа покажет серверы и каналы, где он есть, а вебхук канала возьмёт готовый (тот же, что у друга) или сделает сама. Боту нужно право «Управлять вебхуками». Токен даёт полный доступ к боту — давайте его только тем, кому доверяете</small>
+          <small class="warn" id="botError" hidden></small></span>
+          <div class="bot">
+            <div class="bot-line"><input type="password" id="botToken" placeholder="Токен бота" spellcheck="false" autocomplete="off">
+              <button class="mini" id="btnBot">Подключить</button></div>
+            <div class="bot-line" id="botInfo" hidden><small id="botStatus"></small>
+              <button class="mini mini-discord" id="btnBotInvite">Добавить бота на сервер</button></div>
+            <div id="botServers"></div>
+          </div></div>
         <div class="row row-top"><span>Каналы
           <small>Для каждого канала — своя ссылка вебхука. В Discord: настройки канала → Интеграции → Вебхуки → Новый вебхук → Скопировать URL. При отправке канал выбирается из списка</small></span>
           <div class="channels">

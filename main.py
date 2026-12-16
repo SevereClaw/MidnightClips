@@ -17,6 +17,7 @@ from midnightclips.sounds import EVENTS as SOUND_EVENTS, SoundBank
 from midnightclips.toast import Toast
 from midnightclips import activity, storage
 from midnightclips import syv
+from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
 from midnightclips.tools import ClipTools
 from midnightclips.updater import Updater
@@ -1191,6 +1192,32 @@ class Api:
         """Имя вебхука — подсказка для названия канала в настройках."""
         return clip_tools.webhook_name(str(url or ""))
 
+    def discord_bot(self, token=None):
+        """Серверы и каналы бота Discord. token — новый токен (запоминается); None — сохранённый.
+        {"name", "invite", "servers": [...]} или {"error": текст}."""
+        if token is not None:
+            token = str(token).strip()
+            if token != self._app.cfg["discord_bot_token"]:
+                self._app.cfg.update({"discord_bot_token": token})
+        try:
+            return discord_bot.overview(self._app.cfg["discord_bot_token"])
+        except discord_bot.BotError as exc:
+            return {"error": str(exc)}
+
+    def discord_bot_add(self, channel_id, name=""):
+        """Добавить канал сервера в список каналов отправки (вебхук берётся готовый или создаётся).
+        {"url", "name", "channels"} или {"error": текст}."""
+        try:
+            url = discord_bot.channel_webhook(self._app.cfg["discord_bot_token"], channel_id)
+        except discord_bot.BotError as exc:
+            return {"error": str(exc)}
+        current = clip_tools.channels(self._app.cfg)
+        name = str(name or "").strip() or "Канал %d" % (len(current) + 1)
+        if not any(c["url"] == url for c in current):
+            current.append({"name": name, "url": url})
+        self._app.cfg.update({"discord_channels": json.dumps(current, ensure_ascii=False), "discord_webhook": current[0]["url"]})
+        return {"url": url, "name": name, "channels": self._app.cfg["discord_channels"]}
+
     def clip_strip(self, path):
         """Полоса кадров для шкалы в окне клипа и для кусков на дорожке монтажа."""
         if not (self._app.allowed(path) and os.path.isfile(path) and self._app.ffmpeg):
@@ -1380,6 +1407,14 @@ class Api:
     def cancel_move(self):
         self._app.mover.cancel()
         return True
+
+    def open_discord_invite(self, url):
+        """Открыть в браузере ссылку приглашения бота на сервер (только адреса discord.com/oauth2)."""
+        url = str(url or "")
+        if not url.startswith("https://discord.com/oauth2/authorize?"):
+            return False
+        import webbrowser
+        return bool(webbrowser.open(url))
 
     def open_clips_folder(self):
         winutil.open_path(self._app.cfg.clips_dir())
