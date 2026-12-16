@@ -136,6 +136,25 @@ if __name__ == "__main__":
     toast.toggle_menu(rect, model, action)   # повторное нажатие Alt+Z закрывает
     time.sleep(0.7)
     assert not toast.menu_open and pressed == ["snd:discord.exe", "clips", "ctx:gal:1", "page:main", "record", "clip"], (toast.menu_open, pressed)
+
+    # меню не забирает фокус у игры (иначе полноэкранная игра сворачивается), а клавиши всё равно работают
+    import ctypes
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    before = user32.GetForegroundWindow()
+    pressed.clear()
+    toast.toggle_menu(rect, model, action)
+    time.sleep(1.0)
+    assert toast.menu_open and toast.menu_grab, "клавиши меню не перехватываются: %s" % toast.errors
+    assert not toast.menu_stole_focus, "меню стало активным окном"
+    if before:
+        assert user32.GetForegroundWindow() == before, "меню отняло фокус у активного окна"
+    for vk in (0x34, 0x1B):   # «4» — четвёртая плитка (запись), Esc — закрыть
+        user32.keybd_event(vk, 0, 0, 0)
+        user32.keybd_event(vk, 0, 2, 0)
+        time.sleep(0.6)
+    assert pressed == ["record"] and not toast.menu_open, ("клавиши в меню без фокуса", pressed, toast.menu_open)
+    print("меню без фокуса: клавиши дошли, активное окно не сменилось", flush=True)
     print("меню поверх игры: открытие, нажатия и закрытие — ok", flush=True)
 
     # анимация: меню появляется и исчезает плавно — много кадров, а не десяток

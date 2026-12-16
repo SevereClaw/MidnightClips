@@ -12,6 +12,9 @@ import queue
 import sys
 import threading
 import time
+from types import SimpleNamespace
+
+from .hotkeys import KeyGrab
 
 YELLOW, BLACK, WHITE, RED = "#FFE100", "#0A0A0A", "#FFFFFF", "#E4002B"
 KEY = "#010203"   # этот цвет становится прозрачным у окна-точки
@@ -48,6 +51,8 @@ class Toast(threading.Thread):
         self.menu_open = False   # открыто ли меню поверх игры
         self.menu_frames = [0, 0]   # для проверки: кадров за появление и за исчезновение меню
         self.menu_alive = False  # окно меню ещё на экране (в том числе пока закрывается)
+        self.menu_grab = False   # клавиши меню берутся перехватом, а фокус остаётся у игры
+        self.menu_stole_focus = False   # для проверки: меню стало активным окном (так быть не должно)
 
     # ------------------------------------------------- вызывается из любых потоков
 
@@ -176,7 +181,8 @@ class Toast(threading.Thread):
         menu = {"win": None, "canvas": None, "model": None, "get": None, "act": None, "boxes": [], "hover": None,
                 "timer": None, "anim": None, "size": (0, 0), "t0": 0.0, "intro": 1.0, "march": 0.0,
                 "flash": (None, 0.0), "clock": "", "blink": None, "bands": [], "pose": {}, "tiles": 0,
-                "closing": False, "from": 0.0, "last": 0.0, "timing": False}
+                "closing": False, "from": 0.0, "last": 0.0, "timing": False,
+                "grab": None, "key": None, "prev": None}
         GREY, DIM, SOFT = "#2A2A2A", "#161616", "#BDBDBD"
         DAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
         MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
@@ -241,8 +247,19 @@ class Toast(threading.Thread):
             menu["win"] = menu["canvas"] = None
             menu["bands"] = []
             menu["closing"] = False
+            menu["key"] = None
+            if menu["grab"] is not None:
+                menu["grab"].stop()
+                menu["grab"] = None
+            elif menu["prev"] and WIN:
+                # меню брало фокус (перехват не встал) — вернуть его туда, где он был, а не на рабочий стол
+                try:
+                    ctypes.windll.user32.SetForegroundWindow(ctypes.c_void_p(menu["prev"]))
+                except Exception:
+                    pass
+            menu["prev"] = None
             timer_precision(False)
-            self.menu_open = self.menu_alive = False
+            self.menu_open = self.menu_alive = self.menu_grab = False
 
         def menu_close():
             """Закрыть с анимацией: плитки уезжают, окно гаснет. Нажатия с этого момента уже не принимаются."""
@@ -684,6 +701,14 @@ class Toast(threading.Thread):
                 menu_close()
                 return
             menu_destroy()   # если прошлое меню ещё закрывается — убрать сразу и открыть заново
+            prev = None
+            if WIN:   # кто был активен до меню (обычно игра): ему фокус и оставляем
+                try:
+                    user32 = ctypes.windll.user32
+                    user32.GetForegroundWindow.restype = ctypes.c_void_p
+                    prev = user32.GetForegroundWindow()
+                except Exception:
+                    pass
             rect = rect or {"x": 0, "y": 0, "w": root.winfo_screenwidth(), "h": root.winfo_screenheight()}
             win = tk.Toplevel(root)
             win.overrideredirect(True)
@@ -743,21 +768,42 @@ class Toast(threading.Thread):
                     menu_act("ctx:" + ident)
             canvas.bind("<Button-3>", context)
             win.bind("<Key>", key)
-            if WIN:   # в запись меню не попадает; фокус берём, чтобы работали Esc и цифры
+            menu["key"], menu["prev"] = key, prev
+            grab = None
+            if WIN and not os.environ.get("MC_MENU_TAKE_FOCUS"):
+                # Фокус у игры не отнимаем: полноэкранная игра, потеряв его, сворачивается и
+                # выкидывает на рабочий стол. Клавиши меню берём перехватом — игра их не получит.
+                grab = KeyGrab(lambda keysym, char: self._queue.put(("menu_key", keysym, char)))
+                if grab.begin():
+                    menu["grab"] = grab
+                else:
+                    self.errors.append("перехват клавиш меню не встал — меню возьмёт фокус")
+                    grab = None
+            self.menu_grab = grab is not None
+            if WIN:   # в запись меню не попадает
                 try:
                     user32 = ctypes.windll.user32
                     win.update_idletasks()
                     hwnd = user32.GetParent(win.winfo_id()) or win.winfo_id()
-                    user32.SetWindowLongW(hwnd, -20, user32.GetWindowLongW(hwnd, -20) | 0x00000080)
+                    style = user32.GetWindowLongW(hwnd, -20) | 0x00000080          # TOOLWINDOW
+                    if grab is not None:
+                        style |= 0x08000000                                         # NOACTIVATE: клик мышью не крадёт фокус
+                    user32.SetWindowLongW(hwnd, -20, style)
                     if not os.environ.get("MC_MENU_IN_CAPTURE"):   # (для проверок меню оставляют видимым в снимке)
                         user32.SetWindowDisplayAffinity(hwnd, 0x11)
-                    user32.SetForegroundWindow(hwnd)
+                    user32.GetForegroundWindow.restype = ctypes.c_void_p
+                    if grab is None:
+                        user32.SetForegroundWindow(hwnd)   # перехвата нет — по-старому: фокус меню, чтобы работали клавиши
+                    elif prev and user32.GetForegroundWindow() != prev:
+                        self.menu_stole_focus = True
+                        user32.SetForegroundWindow(ctypes.c_void_p(prev))   # Tk всё же активировал окно — сразу вернуть игре
                 except Exception:
                     pass
-            try:
-                win.focus_force()
-            except Exception:
-                pass
+            if grab is None:
+                try:
+                    win.focus_force()
+                except Exception:
+                    pass
             self.menu_open = True
             menu_refresh()
             menu_anim()
@@ -794,6 +840,8 @@ class Toast(threading.Thread):
                     menu_act(item[1])
                 elif item[0] == "menu_reload":
                     menu_reload()
+                elif item[0] == "menu_key" and menu["key"] is not None:
+                    guard(menu["key"])(SimpleNamespace(keysym=item[1], char=item[2]))
             root.after(15, poll)   # часто: от нажатия клавиши до появления меню не должно быть заметной паузы
 
         root.after(50, poll)
