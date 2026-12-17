@@ -464,6 +464,7 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 /* шкала: полоса кадров, оставленные куски с ручками, вырезанное — в штриховке */
 .tl { position: relative; height: 62px; flex: none; margin: 8px 0 0; background: #111; border: 3px solid var(--black); cursor: pointer; touch-action: none; }
 .tl-strip { position: absolute; inset: 0; background-size: 100% 100%; background-repeat: no-repeat; opacity: .62; pointer-events: none; }
+.tl-wave { position: absolute; left: 0; right: 0; bottom: 0; width: 100%; height: 70%; pointer-events: none; opacity: .9; }
 .tl-cuts { position: absolute; inset: 0; }
 .tl-gap {
   position: absolute; top: 0; bottom: 0; pointer-events: none;
@@ -702,3 +703,9 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 @media (prefers-reduced-motion: reduce) {
   .tv-static, .tv-rec .dot, .flash, .job-bar.is-unknown i, .sends.is-busy .sends-logo { animation: none; }
 }
+
+/* заголовок окна клипа: игра и время записи, имя файла — в подсказке */
+.editor-head #edName { cursor: text; flex: 0 1 auto; }
+.ed-when { font-size: 13px; font-weight: 700; opacity: .7; white-space: nowrap; margin-right: auto; }
+.editor-actions .ed-keys-btn { min-width: 38px; font-weight: 800; margin-left: 0; }
+.editor-actions .ed-keys-btn[aria-expanded="true"] { background: var(--black); color: var(--yellow); }

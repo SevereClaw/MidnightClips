@@ -1224,6 +1224,12 @@ class Api:
             return None
         return clip_tools.film_strip(self._app.ffmpeg, path, os.path.join(cache_dir(), "strips"))
 
+    def clip_wave(self, path):
+        """Звуковая волна для шкалы в окне клипа: громкость по времени, 0..1."""
+        if not (self._app.allowed(path) and os.path.isfile(path) and self._app.ffmpeg):
+            return None
+        return clip_tools.wave_peaks(self._app.ffmpeg, path, os.path.join(cache_dir(), "waves"))
+
     def montage(self, pieces):
         """Склеить куски разных клипов в один ролик. pieces = [{path, start, end, tracks}]. Ролик ложится
         в папку первого клипа под именем «Монтаж <дата>»."""

@@ -103,6 +103,52 @@ def film_strip(ffmpeg, path, cache_dir, count=24, height=56):
         return None
 
 
+def wave_peaks(ffmpeg, path, cache_dir, count=800):
+    """Громкость общей дорожки по времени для звуковой волны на шкале: count чисел 0..1 (пик в каждом отрезке).
+    Звук разбирается в 2000 Гц моно — часовая запись читается за несколько секунд. Результат кэшируется."""
+    import array
+    import math
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+    key = hashlib.sha1(("wave|%s|%d|%d|%d" % (path, stat.st_mtime_ns, stat.st_size, count)).encode("utf-8")).hexdigest()[:20]
+    os.makedirs(cache_dir, exist_ok=True)
+    cached = os.path.join(cache_dir, key + ".json")
+    try:
+        with open(cached, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        pass
+    args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", path, "-vn", "-map", "0:a:0?", "-ac", "1", "-ar", "2000",
+            "-f", "s16le", "-"]
+    try:
+        raw = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, creationflags=NO_WINDOW).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    samples = array.array("h")
+    samples.frombytes(raw[:len(raw) // 2 * 2])
+    if sys.byteorder != "little":
+        samples.byteswap()
+    total = len(samples)
+    if total < count:
+        return None   # нет звука или он совсем короткий
+    peaks = []
+    for i in range(count):
+        part = samples[i * total // count:(i + 1) * total // count]
+        peaks.append(max(max(part), -min(part)) / 32768.0 if part else 0.0)
+    # громкость в децибелах, чтобы тихие места тоже было видно: −48 дБ и тише — ноль
+    out = [round(max(0.0, 1 + 20 * math.log10(p) / 48), 3) if p > 0 else 0.0 for p in peaks]
+    result = {"peaks": out}
+    try:
+        with open(cached + ".tmp", "w", encoding="utf-8") as f:
+            json.dump(result, f)
+        os.replace(cached + ".tmp", cached)
+    except OSError:
+        pass
+    return result
+
+
 def video_codec(ffmpeg, path):
     """Формат видео в файле: h264, hevc... (пусто — не удалось узнать)."""
     try:

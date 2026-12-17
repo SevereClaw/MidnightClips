@@ -52,6 +52,7 @@ const demoApi = {
   set_settings: async (v) => Object.assign(demo.settings, v),
   get_options: async () => ({ monitors: ["Монитор 1 — 2560×1440 (основной)", "Монитор 2 — 1920×1080"], mics: ["Микрофон (USB Audio)"] }),
   list_clips: async () => demo.clips,
+  clip_wave: async () => ({ peaks: Array.from({ length: 800 }, (_, i) => Math.max(0, Math.min(1, 0.35 + 0.25 * Math.sin(i / 17) + (i % 97 < 6 ? 0.5 : 0) + Math.random() * 0.15))) }),
   get_thumb: async (path) => {
     const hue = (parseInt(path.slice(4), 10) * 67) % 360;
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='400' height='225'><rect width='400' height='225' fill='hsl(${hue},45%,28%)'/><circle cx='300' cy='70' r='90' fill='hsl(${hue + 40},60%,45%)'/><rect y='150' width='400' height='75' fill='hsl(${hue},40%,16%)'/></svg>`;
@@ -775,7 +776,14 @@ function markEnd() {
   drawTrim();
   osd("Конец куска");
 }
-window.addEventListener("resize", () => { if (!$("editor").hidden) drawTrim(); });
+window.addEventListener("resize", () => { if (!$("editor").hidden) { drawTrim(); drawWave(); } });
+$("edName").addEventListener("dblclick", renameInEditor);
+$("edKeysBtn").onclick = () => {
+  const open = $("edKeys").hidden;
+  $("edKeys").hidden = !open;
+  $("edKeysBtn").setAttribute("aria-expanded", String(open));
+  $("edStage").focus();
+};
 
 // ---- плеер: своя панель вместо встроенной
 
@@ -1060,9 +1068,65 @@ function stepClip(direction) {
   const clip = direction < 0 ? prev : next;
   if (clip) openEditor(clip);
 }
-async function openEditor(clip) {
+// имя, которое программа дала сама («gmod_win64 2026-12-17 08-11-46»): в заголовке вместо него — игра
+const AUTO_NAME = /\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d$/;
+function editorTitle(clip) {
+  const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? clip.game : "";
+  const game = clip.desk ? "" : clip.shown_game || folder;
+  if (!AUTO_NAME.test(clip.name)) return clip.name;
+  return game || (clip.recording ? "Запись" : "Клип");
+}
+
+// ---------------------------------------------------------------- звуковая волна на шкале
+let edWave = null;
+function drawWave() {
+  const cv = $("tlWave");
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = window.devicePixelRatio || 1;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  const ctx = cv.getContext("2d");
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  if (!edWave || !edWave.length || !w) return;
+  const bars = Math.max(1, Math.floor(w / 3)), bw = cv.width / bars;
+  ctx.fillStyle = "rgba(255, 230, 0, .85)";
+  for (let i = 0; i < bars; i++) {   // в каждый столбик — самый громкий кусок своего отрезка
+    let v = 0;
+    const from = Math.floor(i * edWave.length / bars), to = Math.max(from + 1, Math.floor((i + 1) * edWave.length / bars));
+    for (let j = from; j < to && j < edWave.length; j++) v = Math.max(v, edWave[j]);
+    const bh = Math.max(1 * dpr, v * cv.height);
+    ctx.fillRect(i * bw + dpr * 0.5, cv.height - bh, Math.max(1, bw - dpr), bh);
+  }
+}
+
+let edRestore = null;   // после переименования: где была метка и какие куски
+async function renameInEditor() {
+  if (!edClip || edBusy) return;
+  const clip = edClip;
+  const value = await ask({ title: "Переименовать клип", input: clip.name, okLabel: "Переименовать" });
+  if (!value || value === clip.name || edClip !== clip) return;
+  const keep = { t: video.currentTime || 0, segs: JSON.parse(JSON.stringify(segs)), sel: segSel };
+  // плеер держит файл открытым — отпускаем, иначе Windows не даст переименовать
+  dropAudio();
+  video.pause();
+  video.removeAttribute("src");
+  video.load();
+  const target = await api.rename_clip(clip.path, value);
+  if (!target) flash("Не удалось переименовать: такое имя уже есть или в нём недопустимые знаки", true);
+  await loadClips();
+  const fresh = shownClips.find((c) => c.path === (target || clip.path)) || Object.assign({}, clip, target ? { path: target, name: value } : {});
+  edRestore = keep;
+  edSeekTo = keep.t;
+  await openEditor(fresh, true);
+  video.pause();
+}
+
+async function openEditor(clip, quiet) {
   edClip = clip;
-  $("edName").textContent = clip.name;
+  $("edName").textContent = editorTitle(clip);
+  $("edName").title = clip.name + " — дважды нажмите, чтобы переименовать";
+  $("edWhen").textContent = clip.mtime ? fmtDate(clip.mtime) : "";
+  edWave = null;
+  drawWave();
+  if (api.clip_wave) api.clip_wave(clip.path).then((res) => { if (edClip === clip && res && res.peaks) { edWave = res.peaks; drawWave(); } });
   const [index, prev, next] = editorNeighbors();
   $("edCount").textContent = index >= 0 ? (index + 1) + " из " + shownClips.length : "";
   $("edPrev").disabled = !prev;
@@ -1081,7 +1145,7 @@ async function openEditor(clip) {
   dropAudio();
   $("edTracks").hidden = true;
   renderFriends();
-  video.autoplay = true;   // открыли клип — он сразу играет
+  video.autoplay = !quiet;   // открыли клип — он сразу играет
   video.src = await api.media_url(clip.path);
   $("edStage").focus();
   drawPlayer();
@@ -1121,7 +1185,9 @@ function closeEditor() {
 }
 video.addEventListener("loadedmetadata", () => {
   segUndo = [];
-  setSegs([{ a: 0, b: video.duration }], -1);
+  if (edRestore && edRestore.segs.length) setSegs(edRestore.segs, edRestore.sel);
+  else setSegs([{ a: 0, b: video.duration }], -1);
+  edRestore = null;
   renderFriends();   // полоски фраз — по длине клипа
   if (edSeekTo != null) { seekTo(edSeekTo); edSeekTo = null; }
   applyVolume();

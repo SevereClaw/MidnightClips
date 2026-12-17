@@ -72,6 +72,12 @@ def main():
     print("дорожки клипа:", names)
     assert names == ["Всё вместе", "Микрофон", "Игра"], names
 
+    # ---- звуковая волна для шкалы: у клипа со звуком она есть и кэшируется
+    wave = tools.wave_peaks(FFMPEG, multi, os.path.join(tmp, "waves"), count=200)
+    assert wave and len(wave["peaks"]) == 200 and max(wave["peaks"]) > 0.5, wave
+    assert tools.wave_peaks(FFMPEG, multi, os.path.join(tmp, "waves"), count=200) == wave
+    print("волна: %d точек, громче всего %.2f" % (len(wave["peaks"]), max(wave["peaks"])))
+
     def tones(path):
         import math
         raw = subprocess.run([FFMPEG, "-v", "error", "-i", path, "-map", "0:a:0", "-ss", "2", "-t", "1", "-f", "s16le",

@@ -379,7 +379,8 @@
     <header class="editor-head">
       <button class="mini ed-nav" id="edPrev" title="Предыдущий клип (PageUp)" aria-label="Предыдущий клип">‹</button>
       <button class="mini ed-nav" id="edNext" title="Следующий клип (PageDown)" aria-label="Следующий клип">›</button>
-      <h2 id="edName"></h2>
+      <h2 id="edName" title="Дважды нажмите, чтобы переименовать"></h2>
+      <span class="ed-when" id="edWhen"></span>
       <span class="ed-count" id="edCount"></span>
       <button class="mini" id="edClose" title="Закрыть (Esc)">Закрыть</button>
     </header>
@@ -391,6 +392,7 @@
       </div>
       <div class="tl" id="edTrack" title="Нажмите или проведите — перемотка. Жёлтые ручки — края куска">
         <div class="tl-strip" id="tlStrip"></div>
+        <canvas class="tl-wave" id="tlWave"></canvas>
         <div class="tl-cuts" id="tlCuts"></div>
         <div class="tl-head" id="tlHead"><i></i></div>
         <div class="tl-tip" id="trimTip" hidden></div>
@@ -443,8 +445,9 @@
         <select id="edChannel" title="В какой канал отправить" aria-label="Канал Discord" hidden></select>
       </span>
       <button class="mini mini-quiet" id="edOpen">Открыть в плеере</button>
+      <button class="mini mini-quiet ed-keys-btn" id="edKeysBtn" title="Клавиши окна клипа" aria-expanded="false">?</button>
     </div>
-    <small class="ed-keys">Пробел — пауза · ← → — 5 с (с Shift — 1 с) · , . — по кадру · S — разрезать · Delete — убрать кусок · B — отметка, Q / E — к отметкам · I и O — начало и конец куска · Ctrl+Z — отменить · F — на весь экран · PageUp и PageDown — другой клип</small>
+    <small class="ed-keys" id="edKeys" hidden>Пробел — пауза · ← → — 5 с (с Shift — 1 с) · , . — по кадру · S — разрезать · Delete — убрать кусок · B — отметка, Q / E — к отметкам · I и O — начало и конец куска · Ctrl+Z — отменить · F — на весь экран · PageUp и PageDown — другой клип</small>
     <div class="job" id="edJob" hidden>
       <div class="job-bar"><i id="edJobFill"></i></div>
       <span id="edJobText"></span>
