@@ -202,24 +202,66 @@ def extra_tracks(names):
     return {i for i, name in enumerate(names) if i > 0 and name == CLEAN_VOICE}
 
 
+def clean_tracks(tracks):
+    """Выбор дорожек из интерфейса: номер дорожки или [номер, громкость 0..2]. Мусор отбрасывается.
+    None — звук как есть."""
+    if tracks is None:
+        return None
+    out = []
+    for t in list(tracks)[:32]:
+        try:
+            if isinstance(t, (list, tuple)):
+                n, v = int(t[0]), max(0.0, min(2.0, float(t[1])))
+                out.append(n if abs(v - 1) < 0.001 else [n, round(v, 3)])
+            else:
+                out.append(int(t))
+        except (TypeError, ValueError, IndexError):
+            continue
+    return out
+
+
+def pick_tracks(tracks, total):
+    """(номера выбранных дорожек по порядку, {дорожка: громкость} — только там, где она не 100%)."""
+    vols = {}
+    for t in clean_tracks(tracks) or []:
+        n, v = (t[0], t[1]) if isinstance(t, list) else (t, 1.0)
+        if 1 <= n < total:
+            vols[n] = v
+    return sorted(vols), {n: v for n, v in vols.items() if abs(v - 1) >= 0.001}
+
+
+def track_chain(*parts):
+    """Цепочка фильтров одной дорожки: пустые части пропускаются, совсем пусто — anull."""
+    return ",".join(p for p in parts if p) or "anull"
+
+
+def vol_filter(v):
+    return "volume=%.3f" % v if v is not None and abs(v - 1) >= 0.001 else ""
+
+
 def audio_choice(tracks, total, gate=None, offset=0.0, extra=()):
     """Какой звук положить в готовый файл. tracks — номера выбранных отдельных дорожек (1..total-1) или None.
     gate — {номер дорожки: [(начало, конец)]}: в эти моменты дорожка молчит (друг из Discord выключен).
     extra — дорожки, которых нет в общей (чистый голос): «выбрано всё» — это всё, кроме них.
     Возвращает (доп. параметры ffmpeg перед выходным файлом, копируется ли звук без перекодирования)."""
     full = [t for t in range(1, total) if t not in extra]
-    if gate and total >= 2:
-        chosen = full if tracks is None else sorted({int(t) for t in tracks if 1 <= int(t) < total})
-        filters = {t: gate_filter(gate.get(t) or gate.get(str(t)), offset) for t in chosen}
-        if chosen and any(filters.values()):
-            # общий звук собирается заново из отдельных дорожек — в нём Discord уже приглушён где нужно
-            chains = ["[0:a:%d]%s[mcg%d]" % (t, filters[t] or "anull", t) for t in chosen]
+    vols = {}
+    if tracks is not None and total >= 2:
+        picked, vols = pick_tracks(tracks, total)
+    if (gate or vols) and total >= 2:
+        chosen = full if tracks is None else picked
+        filters = {t: track_chain(gate_filter((gate or {}).get(t) or (gate or {}).get(str(t)), offset), vol_filter(vols.get(t)))
+                   for t in chosen}
+        if chosen and any(f != "anull" for f in filters.values()):
+            # общий звук собирается заново из отдельных дорожек — в нём Discord уже приглушён где нужно,
+            # а у дорожек своя громкость
+            chains = ["[0:a:%d]%s[mcg%d]" % (t, filters[t], t) for t in chosen]
             mix = "".join("[mcg%d]" % t for t in chosen) + (
                 "amix=inputs=%d:normalize=0[mcaudio]" % len(chosen) if len(chosen) > 1 else "anull[mcaudio]")
             return ["-filter_complex", ";".join(chains) + ";" + mix, "-map", "0:v", "-map", "[mcaudio]"], False
     if tracks is None or total < 2:
         return ["-map", "0:v", "-map", "0:a?"], True
-    chosen = sorted({int(t) for t in tracks if 1 <= int(t) < total})
+    chosen = pick_tracks(tracks, total)[0]
     if not chosen:
         return ["-map", "0:v", "-an"], True
     if chosen == full:
@@ -421,12 +463,12 @@ class ClipTools:
             items = ([self._current] if self._current else []) + list(self._queue)
             return [{k: job[k] for k in ("id", "action", "name", "channel")} for job in items]
 
-    def start(self, path, action, start=None, end=None, tracks=None, segments=None, gate=None, channel=None):
+    def start(self, path, action, start=None, end=None, tracks=None, segments=None, gate=None, channel=None, crop=None):
         """tracks — номера отдельных звуковых дорожек, которые оставить (None — звук как есть).
         segments — несколько оставленных кусков [[начало, конец], ...]: они склеиваются по порядку.
         channel — ссылка вебхука канала для отправки (None — последний выбранный или первый).
         Возвращает номер работы (она встаёт в очередь) или 0."""
-        if action not in ("trim", "compress", "send"):
+        if action not in ("trim", "compress", "send", "vertical"):
             return 0
         name = os.path.splitext(os.path.basename(path))[0]
         url = label = ""
@@ -434,7 +476,11 @@ class ClipTools:
             ch = pick_channel(self.cfg, channel)
             if ch:
                 url, label = ch["url"], ch["name"]
-        return self._enqueue(action, name, label, self._run, (path, action, start, end, tracks, segments, gate, url, label))
+        try:
+            crop = max(0.0, min(1.0, float(0.5 if crop is None else crop)))
+        except (TypeError, ValueError):
+            crop = 0.5
+        return self._enqueue(action, name, label, self._run, (path, action, start, end, tracks, segments, gate, url, label, crop))
 
     def montage(self, pieces, out_path):
         """Склеить куски разных клипов в один ролик: pieces = [{"path", "start", "end", "tracks"}, ...]."""
@@ -521,13 +567,14 @@ class ClipTools:
             extra = extra_tracks(audio_tracks(self.ffmpeg, p["path"])) if n >= 2 else set()
             full = [t for t in range(1, n) if t not in extra]
             tracks = p.get("tracks")
-            chosen = sorted({int(t) for t in tracks if 1 <= int(t) < n}) if tracks is not None and n >= 2 else None
+            chosen, vols = pick_tracks(tracks, n) if tracks is not None and n >= 2 else (None, {})
             gate = p.get("gate") or {}
             gates = {}
-            if gate and n >= 2:   # друзья из Discord выключены: собираем звук из отдельных дорожек, Discord приглушён
+            if (gate or vols) and n >= 2:   # друзья из Discord выключены или у дорожек своя громкость: собираем звук заново
                 every = chosen if chosen is not None else full
-                gates = {t: gate_filter(gate.get(t) or gate.get(str(t)), a) for t in every}
-                if any(gates.values()):
+                gates = {t: track_chain(gate_filter(gate.get(t) or gate.get(str(t)), a), vol_filter(vols.get(t))) for t in every}
+                gates = {t: f for t, f in gates.items() if f != "anull"}
+                if gates:
                     chosen = every
                 else:
                     gates = {}
@@ -614,7 +661,7 @@ class ClipTools:
     def _stage(self, text, percent=None):
         self._emit(self._job, "job", {"stage": text, "percent": percent})
 
-    def _run(self, path, action, start, end, tracks=None, segments=None, gate=None, url="", channel=""):
+    def _run(self, path, action, start, end, tracks=None, segments=None, gate=None, url="", channel="", crop=0.5):
         temps = []
         send_base = None
         try:
@@ -632,6 +679,13 @@ class ClipTools:
                 joined = os.path.join(self.tmp_dir, "joined.mp4")
                 temps.append(joined)
                 self._join(pieces, joined, "Склеиваю куски…")
+                if action == "vertical":
+                    out = unique(base + " (склейка, вертикально).mp4")
+                    duration = probe(self.ffmpeg, joined)[0]
+                    self._audio, self._audio_copy = ["-map", "0:v", "-map", "0:a?"], True
+                    self._vertical(joined, out, 0.0, duration, crop)
+                    self._done(action, "Вертикальное видео сохранено", out)
+                    return
                 if action == "compress":   # сжатая склейка ложится рядом с исходным клипом
                     limit = max(1, int(self.cfg["discord_limit_mb"]))
                     out = unique("%s (склейка, %d МБ).mp4" % (base, limit))
@@ -654,7 +708,7 @@ class ClipTools:
             total, extra = len(names), extra_tracks(names)
             self._audio, self._audio_copy = audio_choice(tracks, total, gate, s, extra)
             picked = (tracks is not None and total >= 2
-                      and sorted({int(t) for t in tracks if 1 <= int(t) < total}) != [t for t in range(1, total) if t not in extra]) \
+                      and pick_tracks(tracks, total)[0] != [t for t in range(1, total) if t not in extra]) \
                 or not self._audio_copy   # друзья из Discord приглушены — звук уже не тот, что в исходном клипе
             base = send_base or os.path.splitext(path)[0]
             limit = max(1, int(self.cfg["discord_limit_mb"]))
@@ -666,6 +720,10 @@ class ClipTools:
                 out = unique(base + (" (обрезка).mp4" if ranged else " (дорожки).mp4"))
                 self._trim(path, out, s, e)
                 self._done(action, "Обрезка сохранена" if ranged else "Клип с выбранными дорожками сохранён", out)
+            elif action == "vertical":
+                out = unique(base + " (вертикально).mp4")
+                self._vertical(path, out, s, e, crop)
+                self._done(action, "Вертикальное видео сохранено", out)
             elif action == "compress":
                 out = unique("%s (%d МБ).mp4" % (base, limit))
                 temps.append(out)
@@ -769,6 +827,25 @@ class ClipTools:
                       "-avoid_negative_ts", "make_zero", "-movflags", "+faststart", out])
         if not os.path.isfile(out) or os.path.getsize(out) == 0:
             raise Fail("Обрезка не получилась.")
+
+    def _vertical(self, src, out, s, e, x=0.5):
+        """Вертикальное видео 9:16 для Shorts, TikTok и Reels: из кадра вырезается полоса во всю высоту,
+        x — где она (0 — слева, 1 — справа). Перекодируется, звук — выбранные дорожки."""
+        part = out + ".part.mp4"
+        vf = ("crop=w='2*trunc(min(iw,ih*9/16)/2)':h='2*trunc(min(ih,iw*16/9)/2)':x='(iw-ow)*%.4f':y='(ih-oh)/2',"
+              "scale=-2:'2*trunc(min(ih,1920)/2)',setsar=1,format=yuv420p" % x)
+        try:
+            self._ffmpeg(["-ss", "%.3f" % s, "-i", src, "-t", "%.3f" % (e - s), "-vf", vf] + self._audio + [
+                          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-c:a", "aac", "-b:a", "160k", "-ac", "2",
+                          "-movflags", "+faststart", part], duration=e - s, label="Делаю вертикальное видео…")
+            if not os.path.isfile(part) or os.path.getsize(part) == 0:
+                raise Fail("Вертикальное видео не получилось.")
+            os.replace(part, out)
+        finally:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
 
     def _fresh(self, ready, src, limit_bytes):
         """Готовый сжатый клип годится для отправки: не старее исходника, в пределах лимита, H.264

@@ -776,7 +776,7 @@ function markEnd() {
   drawTrim();
   osd("Конец куска");
 }
-window.addEventListener("resize", () => { if (!$("editor").hidden) { drawTrim(); drawWave(); } });
+window.addEventListener("resize", () => { if (!$("editor").hidden) { drawTrim(); drawWave(); drawCrop(); } });
 $("edName").addEventListener("dblclick", renameInEditor);
 $("edKeysBtn").onclick = () => {
   const open = $("edKeys").hidden;
@@ -854,7 +854,7 @@ function stepFrame(direction) {
 function applyVolume() {
   if (edSplit) {
     video.muted = true;
-    edAudio.forEach((a, i) => { a.muted = edMuted || !edTracks[i].checked; a.volume = edVol; });
+    edAudio.forEach((a, i) => { a.muted = edMuted || !edTracks[i].checked; a.volume = edVol * trackVol(edTracks[i]); });
   } else {
     video.muted = edMuted;
     video.volume = edVol;
@@ -1018,10 +1018,15 @@ function renderFriends() {
 }
 // Номера оставленных дорожек; null — все на месте (звук как есть).
 const CLEAN_VOICE = "Голос без эффекта";
+function trackVol(b) { return b.vol ? parseFloat(b.vol.value) : 1; }
 function pickedTracks() {
-  // как есть (общая дорожка) — все обычные дорожки включены, а запасной голос без эффекта выключен
-  if (!edTracks.length || edTracks.every((b) => b.checked === !b.dataset.spare)) return null;
-  return edTracks.filter((b) => b.checked).map((b) => parseInt(b.dataset.track, 10));
+  // как есть (общая дорожка) — все обычные дорожки включены на 100%, а запасной голос без эффекта выключен
+  if (!edTracks.length || edTracks.every((b) => b.checked === !b.dataset.spare && (!b.checked || trackVol(b) === 1))) return null;
+  // дорожка с громкостью не 100% уходит как [номер, громкость]
+  return edTracks.filter((b) => b.checked).map((b) => {
+    const n = parseInt(b.dataset.track, 10), v = trackVol(b);
+    return v === 1 ? n : [n, v];
+  });
 }
 // Отдельные дорожки играют рядом с видео: слышно только включённые — так же, как будет в сохранённом клипе.
 let edAudio = [];      // по одному <audio> на каждую отдельную дорожку
@@ -1121,6 +1126,7 @@ async function renameInEditor() {
 
 async function openEditor(clip, quiet) {
   edClip = clip;
+  $("edCrop").hidden = true; drawCrop();
   $("edName").textContent = editorTitle(clip);
   $("edName").title = clip.name + " — дважды нажмите, чтобы переименовать";
   $("edWhen").textContent = clip.mtime ? fmtDate(clip.mtime) : "";
@@ -1161,7 +1167,26 @@ async function openEditor(clip, quiet) {
     if (spare) label.title = "Голос до эффекта Steal Your Voice, прямо с микрофона. Выключите «Микрофон» и включите эту — в клипе будет обычный голос";
     box.onchange = () => { drawTrim(); applyTracks(); };
     label.append(box, document.createTextNode(name));
-    list.appendChild(label);
+    // своя громкость дорожки в сохранённом клипе: 0–100%
+    const vol = document.createElement("input");
+    vol.type = "range"; vol.className = "tvol"; vol.min = "0"; vol.max = "1"; vol.step = "0.05"; vol.value = "1"; vol.tabIndex = -1;
+    vol.setAttribute("aria-label", "Громкость дорожки «" + name + "»");
+    const pctLabel = document.createElement("em");
+    pctLabel.className = "tvol-pct";
+    const showVol = () => {
+      const v = Math.round(parseFloat(vol.value) * 100);
+      pctLabel.textContent = v === 100 ? "" : v + "%";
+      vol.title = "Громкость «" + name + "» в клипе: " + v + "% (двойное нажатие — 100%)";
+    };
+    showVol();
+    vol.oninput = () => { showVol(); applyVolume(); };
+    vol.onchange = () => { if (!box.checked && parseFloat(vol.value) > 0) box.checked = true; drawTrim(); applyTracks(); $("edStage").focus(); };
+    vol.ondblclick = () => { vol.value = "1"; showVol(); drawTrim(); applyTracks(); };
+    box.vol = vol;
+    const item = document.createElement("span");
+    item.className = "track-item";
+    item.append(label, vol, pctLabel);
+    list.appendChild(item);
     edTracks.push(box);
   });
   $("edTracks").hidden = false;
@@ -1191,6 +1216,7 @@ video.addEventListener("loadedmetadata", () => {
   renderFriends();   // полоски фраз — по длине клипа
   if (edSeekTo != null) { seekTo(edSeekTo); edSeekTo = null; }
   applyVolume();
+  drawCrop();
 });
 video.addEventListener("error", () => { if (edClip) $("trimText").textContent = "Этот клип не открывается во встроенном плеере — нажмите «Открыть в плеере»."; });
 $("trimSetStart").onclick = markStart;
@@ -1254,7 +1280,7 @@ document.addEventListener("keydown", (e) => {
     KeyI: markStart, KeyO: markEnd, KeyM: toggleMute, KeyF: toggleFull,
     Home: () => seekTo(0), End: () => seekTo(video.duration || 0),
     PageUp: () => stepClip(-1), PageDown: () => stepClip(1),
-    Escape: () => { if (!document.fullscreenElement) closeEditor(); },
+    Escape: () => { if (!$("edCrop").hidden) toggleCrop(false); else if (!document.fullscreenElement) closeEditor(); },
   };
   const action = keys[e.code];
   if (!action) return;
@@ -1269,6 +1295,7 @@ document.addEventListener("keyup", (e) => {
 function setEditorBusy(busy) {
   edBusy = busy;
   $("edCompress").disabled = busy;
+  $("edVertical").disabled = busy;
   drawTrim();
 }
 let edJobId = 0;
@@ -1295,7 +1322,7 @@ async function runAction(action) {
   setEditorBusy(true);
   edJobId = 0;
   showJob({ stage: "Начинаю…", percent: null });
-  const id = await api.clip_action(edClip.path, action, a, b, pickedTracks(), parts);
+  const id = await api.clip_action(edClip.path, action, a, b, pickedTracks(), parts, null, action === "vertical" ? edCropX : null);
   if (!id) finishJob({ ok: false, text: "Не получилось начать — подождите и попробуйте ещё раз." });
   else if (edBusy) edJobId = id;
 }
@@ -1319,6 +1346,105 @@ function finishJob(result) {
   if (result.path || result.ok) loadClips();
 }
 $("edTrim").onclick = () => runAction("trim");
+
+// ---------------------------------------------------------------- вертикальное видео 9:16
+// Первое нажатие показывает рамку на видео (её можно двигать), второе — сохраняет.
+let edCropX = 0.5;
+try { edCropX = Math.max(0, Math.min(1, parseFloat(localStorage.getItem("mc_crop_x") || "0.5"))) || 0; } catch (e) { /* без памяти */ }
+function videoRect() {   // где на экране сама картинка (видео вписано с чёрными полями)
+  const box = $("edScreen").getBoundingClientRect();
+  const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
+  const scale = Math.min(box.width / vw, box.height / vh);
+  const w = vw * scale, h = vh * scale;
+  return { left: (box.width - w) / 2, top: (box.height - h) / 2, w, h, box };
+}
+function drawCrop() {
+  const on = !$("edCrop").hidden;
+  $("edVertical").textContent = on ? "Сохранить 9:16" : "Вертикально 9:16";
+  $("edVertical").classList.toggle("is-armed", on);
+  $("edCropCancel").hidden = !on;
+  if (!on) return;
+  const r = videoRect();
+  const fw = Math.min(r.w, r.h * 9 / 16);
+  const f = $("edCropFrame");
+  f.style.left = (r.left + (r.w - fw) * edCropX) + "px";
+  f.style.top = r.top + "px";
+  f.style.width = fw + "px";
+  f.style.height = r.h + "px";
+}
+function toggleCrop(on) {
+  $("edCrop").hidden = !on;
+  drawCrop();
+}
+$("edVertical").onclick = () => {
+  if ($("edCrop").hidden) { toggleCrop(true); osd("Подвиньте рамку и нажмите «Сохранить 9:16»"); return; }
+  toggleCrop(false);
+  runAction("vertical");
+};
+$("edCropCancel").onclick = () => toggleCrop(false);
+$("edCrop").addEventListener("click", (e) => e.stopPropagation());
+$("edCrop").addEventListener("dblclick", (e) => e.stopPropagation());
+$("edCrop").addEventListener("pointerdown", (e) => {
+  e.preventDefault(); e.stopPropagation();
+  const r = videoRect();
+  const fw = Math.min(r.w, r.h * 9 / 16);
+  if (r.w - fw < 1) return;
+  const frame = $("edCropFrame").getBoundingClientRect();
+  const grab = e.target === $("edCropFrame") ? e.clientX - frame.left : fw / 2;   // за рамку — держим за то место, мимо — центр к курсору
+  const move = (ev) => {
+    const x = ev.clientX - r.box.left - r.left - grab;
+    edCropX = Math.max(0, Math.min(1, x / (r.w - fw)));
+    drawCrop();
+  };
+  move(e);
+  const up = () => {
+    window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up);
+    try { localStorage.setItem("mc_crop_x", String(edCropX)); } catch (err) { /* без памяти */ }
+  };
+  window.addEventListener("pointermove", move); window.addEventListener("pointerup", up);
+});
+
+// ---------------------------------------------------------------- убрать тишину
+// По звуковой волне: места, где долго тихо (на 14 дБ и больше тише громких моментов клипа), вырезаются из кусков.
+const QUIET_MIN = 2.0, QUIET_PAD = 0.4;
+function quietSpans() {
+  const dur = edDur();
+  if (!edWave || !edWave.length || !dur) return [];
+  const sorted = edWave.slice().sort((x, y) => x - y);
+  const loud = sorted[Math.floor(sorted.length * 0.9)];
+  const thr = Math.max(0.15, Math.min(0.6, loud - 0.3));
+  const step = dur / edWave.length, out = [];
+  let from = -1;
+  edWave.concat([1]).forEach((v, i) => {
+    if (v < thr && i < edWave.length) { if (from < 0) from = i; return; }
+    if (from >= 0) {
+      const a = from * step, b = Math.min(dur, i * step);
+      if (b - a >= QUIET_MIN) out.push({ a: a === 0 ? 0 : a + QUIET_PAD, b: b >= dur - 0.01 ? dur : b - QUIET_PAD });
+      from = -1;
+    }
+  });
+  return out.filter((q) => q.b - q.a > 0.3);
+}
+function cutSilence() {
+  if (!edWave) { osd("Звуковая волна ещё не готова"); return; }
+  const quiet = quietSpans();
+  let list = segs.slice(), removed = 0;
+  quiet.forEach((q) => {
+    const next = [];
+    list.forEach((g) => {
+      if (q.b <= g.a || q.a >= g.b) { next.push(g); return; }
+      removed += Math.min(g.b, q.b) - Math.max(g.a, q.a);
+      if (q.a - g.a >= MIN_SEG) next.push({ a: g.a, b: q.a });
+      if (g.b - q.b >= MIN_SEG) next.push({ a: q.b, b: g.b });
+    });
+    list = next;
+  });
+  if (removed < 0.3 || !list.length) { osd(list.length ? "Тихих мест не нашлось" : "Тут почти всё тихо — убирать нечего"); return; }
+  rememberSegs();
+  setSegs(list, -1);
+  osd("Тишина убрана: −" + fmtTime(removed) + " (Ctrl+Z — вернуть)");
+}
+$("cutSilence").onclick = cutSilence;
 $("edCompress").onclick = () => runAction("compress");
 $("edSend").onclick = () => runAction("send");
 

@@ -106,7 +106,7 @@ class App:
             try:
                 out.append({"path": str(p["path"]), "name": str(p.get("name") or ""), "a": float(p.get("a") or 0),
                             "b": float(p["b"]) if p.get("b") is not None else None,
-                            "tracks": [int(t) for t in p["tracks"]] if p.get("tracks") is not None else None})
+                            "tracks": clip_tools.clean_tracks(p.get("tracks"))})
             except (KeyError, TypeError, ValueError):
                 continue
         return out[:200]
@@ -1088,7 +1088,7 @@ class Api:
                     continue
                 clean.append({"path": path, "name": str(p.get("name") or ""), "a": round(float(p.get("a") or 0), 3),
                               "b": round(float(p["b"]), 3) if p.get("b") is not None else None,
-                              "tracks": [int(t) for t in p["tracks"]] if p.get("tracks") is not None else None})
+                              "tracks": clip_tools.clean_tracks(p.get("tracks"))})
             except (KeyError, TypeError, ValueError):
                 continue
         try:
@@ -1161,8 +1161,9 @@ class Api:
         files = clip_tools.split_tracks(self._app.ffmpeg, path, os.path.join(cache_dir(), "tracks"))
         return [self._app.media.allow(f) for f in files]
 
-    def clip_action(self, path, action, start=None, end=None, tracks=None, segments=None, channel=None):
-        """action: trim — сохранить обрезку, compress — сжать под лимит, send — отправить в Discord.
+    def clip_action(self, path, action, start=None, end=None, tracks=None, segments=None, channel=None, crop=None):
+        """action: trim — сохранить обрезку, compress — сжать под лимит, send — отправить в Discord,
+        vertical — вертикальное видео 9:16 (crop — где полоса: 0 слева … 1 справа).
         segments — оставленные куски [[начало, конец], ...]; если их несколько, они склеиваются.
         channel — ссылка вебхука канала (из настроек). Возвращает номер работы в очереди или 0."""
         if not (self._app.library.inside(path) and os.path.isfile(path)):
@@ -1173,7 +1174,7 @@ class Api:
             segments = [[float(a), float(b)] for a, b in (segments or [])][:80]
         except (TypeError, ValueError):
             segments = []
-        return self._app.tools.start(path, action, start, end, tracks, segments, self._app.gate_for(path), channel)
+        return self._app.tools.start(path, action, start, end, clip_tools.clean_tracks(tracks), segments, self._app.gate_for(path), channel, crop)
 
     def send_clips(self, paths, channel=None):
         """Отправить несколько клипов целиком в один канал — каждый встаёт в очередь. [{id, path}]."""
@@ -1241,7 +1242,7 @@ class Api:
                     return False
                 tracks = p.get("tracks")
                 clean.append({"path": path, "start": float(p["start"]), "end": float(p["end"]),
-                              "tracks": [int(t) for t in tracks] if tracks is not None else None,
+                              "tracks": clip_tools.clean_tracks(tracks),
                               "gate": self._app.gate_for(path) if self._app.library.inside(path) else None})
             except (KeyError, TypeError, ValueError):
                 return False

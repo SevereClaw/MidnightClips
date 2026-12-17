@@ -709,3 +709,17 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .ed-when { font-size: 13px; font-weight: 700; opacity: .7; white-space: nowrap; margin-right: auto; }
 .editor-actions .ed-keys-btn { min-width: 38px; font-weight: 800; margin-left: 0; }
 .editor-actions .ed-keys-btn[aria-expanded="true"] { background: var(--black); color: var(--yellow); }
+
+/* громкость отдельной дорожки */
+.track-item { display: inline-flex; align-items: center; gap: 6px; }
+.tracks .tvol { width: 64px; height: 14px; accent-color: var(--black); cursor: pointer; }
+.tvol-pct { font-style: normal; font-weight: 800; font-size: 12px; min-width: 0; font-variant-numeric: tabular-nums; }
+
+/* рамка вертикального видео 9:16 */
+.crop { position: absolute; inset: 0; z-index: 3; cursor: ew-resize; }
+.crop-frame { position: absolute; box-shadow: 0 0 0 9999px rgba(0,0,0,.62); outline: 3px solid var(--yellow); outline-offset: -3px; cursor: grab; }
+.crop-frame:active { cursor: grabbing; }
+.crop-frame b { position: absolute; left: 50%; top: 10px; transform: translateX(-50%) skewX(-8deg); background: var(--yellow); color: var(--black);
+  font-family: var(--display); font-style: italic; font-size: 14px; padding: 1px 10px; pointer-events: none; }
+#edVertical.is-armed { background: var(--orange); }
+.mini-x { min-width: 34px; padding-left: 8px; padding-right: 8px; }

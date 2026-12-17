@@ -111,6 +111,28 @@ def main():
         print("%-32s дорожек в файле %d, 440 Гц %5.0f, 1000 Гц %5.0f (%s)" % (label, count, low, high, os.path.basename(path)))
         assert count == (0 if picked == [] else 1), count
         assert (low > 800) == want[0] and (high > 800) == want[1], (label, low, high)
+    # ---- своя громкость дорожек: «Игра» на 25% — тон 1000 Гц тише вчетверо, 440 Гц как был
+    _p, _c, (low_full, high_full) = run_multi("trim", [1, 2], 1.0, 6.0)
+    path, count, (low, high) = run_multi("trim", [1, [2, 0.25]], 1.0, 6.0)
+    print("«Игра» на 25%%: 440 Гц %5.0f (было %5.0f), 1000 Гц %5.0f (было %5.0f)" % (low, low_full, high, high_full))
+    assert abs(low / low_full - 1) < 0.15 and 0.18 < high / high_full < 0.33, (low, low_full, high, high_full)
+    path, count, (low, high) = run_multi("compress", [[1, 0.5]], None, None)
+    assert count == 1 and high < 800 and low > 400, (low, high)
+    assert tools.clean_tracks([1, [2, "0.5"], [3, 9], "x", [None]]) == [1, [2, 0.5], [3, 2.0]]
+
+    # ---- вертикальное видео 9:16: полоса слева, с выбранными дорожками
+    events.clear()
+    assert t.start(multi, "vertical", 1.0, 5.0, [2], crop=0.0)
+    while t.busy:
+        time.sleep(0.2)
+    done = [p for k, p in events if k == "job_done"][-1]
+    assert done["ok"] and "вертикально" in done["path"], done
+    info = tools.media_info(FFMPEG, done["path"])
+    print("вертикально: %dx%d, %.1f c (%s)" % (info["w"], info["h"], info["duration"], os.path.basename(done["path"])))
+    assert info["h"] == 360 and info["w"] == 202 and 3.7 < info["duration"] < 4.4 and info["audio"] == 1, info
+    _l, _h = tones(done["path"])
+    assert _l < 800 < _h, (_l, _h)
+
     path, count, _ = run_multi("trim", None, 1.0, 6.0)
     assert count == 3, "без выбора дорожек обрезка должна сохранить все: %d" % count
     events.clear()

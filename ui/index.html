@@ -389,6 +389,7 @@
         <video id="edVideo" preload="metadata"></video>
         <div class="big-play" id="edBig" hidden></div>
         <div class="osd" id="edOsd" hidden></div>
+        <div class="crop" id="edCrop" hidden title="Тяните рамку — эта часть кадра попадёт в вертикальное видео"><div class="crop-frame" id="edCropFrame"><b>9:16</b></div></div>
       </div>
       <div class="tl" id="edTrack" title="Нажмите или проведите — перемотка. Жёлтые ручки — края куска">
         <div class="tl-strip" id="tlStrip"></div>
@@ -423,6 +424,7 @@
       <button class="cbtn" id="trimSetStart" title="Начало куска — здесь (I)">[ Начало здесь</button>
       <button class="cbtn" id="trimSetEnd" title="Конец куска — здесь (O)">Конец здесь ]</button>
       <button class="cbtn" id="markAdd" title="Поставить отметку здесь (B). Q и E — к предыдущей и следующей отметке, правая кнопка по флажку — убрать">⚑ Отметка</button>
+      <button class="cbtn" id="cutSilence" title="Вырезать места, где 2 секунды и дольше тихо (по звуковой волне). Ctrl+Z — вернуть">Убрать тишину</button>
       <button class="cbtn" id="cutUndo" title="Отменить (Ctrl+Z)">↶</button>
       <button class="cbtn" id="trimReset" title="Вернуть весь клип одним куском">Весь клип</button>
       <button class="cbtn cbtn-add" id="cutToMontage" title="Добавить оставленные куски в монтаж — потом их можно склеить с кусками других клипов">＋ В монтаж</button>
@@ -441,13 +443,17 @@
       <button class="mini" id="edTrim">Сохранить обрезку</button>
       <button class="mini" id="edCompress">Сжать</button>
       <span class="send-group">
+        <button class="mini" id="edVertical" title="Вертикальное видео 9:16 для Shorts, TikTok и Reels — рамку можно двигать по кадру">Вертикально 9:16</button>
+        <button class="mini mini-x" id="edCropCancel" title="Не делать вертикальное (Esc)" aria-label="Отмена" hidden>✕</button>
+      </span>
+      <span class="send-group">
         <button class="mini mini-discord" id="edSend" title="Клип уйдёт в фоне — можно сразу открывать следующий">Отправить в Discord</button>
         <select id="edChannel" title="В какой канал отправить" aria-label="Канал Discord" hidden></select>
       </span>
       <button class="mini mini-quiet" id="edOpen">Открыть в плеере</button>
       <button class="mini mini-quiet ed-keys-btn" id="edKeysBtn" title="Клавиши окна клипа" aria-expanded="false">?</button>
     </div>
-    <small class="ed-keys" id="edKeys" hidden>Пробел — пауза · ← → — 5 с (с Shift — 1 с) · , . — по кадру · S — разрезать · Delete — убрать кусок · B — отметка, Q / E — к отметкам · I и O — начало и конец куска · Ctrl+Z — отменить · F — на весь экран · PageUp и PageDown — другой клип</small>
+    <small class="ed-keys" id="edKeys" hidden>Пробел — пауза · ← → — 5 с (с Shift — 1 с) · , . — по кадру · S — разрезать · Delete — убрать кусок · B — отметка, Q / E — к отметкам · I и O — начало и конец куска · Ctrl+Z — отменить · F — на весь экран · Esc — убрать рамку 9:16 или закрыть · PageUp и PageDown — другой клип</small>
     <div class="job" id="edJob" hidden>
       <div class="job-bar"><i id="edJobFill"></i></div>
       <span id="edJobText"></span>
