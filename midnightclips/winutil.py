@@ -375,6 +375,33 @@ def app_window(title):
     return found[0] if found else None
 
 
+def float_window(hwnd, x, y, w, h, hide_from_capture=True):
+    """Окно поверх всех (и поверх игры) в заданном месте экрана, в пикселях монитора, и с фокусом клавиатуры.
+    hide_from_capture — само окно не попадёт в запись и клипы."""
+    if not WIN or not hwnd:
+        return False
+    try:
+        if user32.IsIconic(hwnd):
+            user32.ShowWindow(hwnd, 9)   # SW_RESTORE
+        user32.SetWindowPos(hwnd, -1, int(x), int(y), int(w), int(h), 0x0040)   # HWND_TOPMOST, SWP_SHOWWINDOW
+        if hide_from_capture:
+            user32.SetWindowDisplayAffinity(hwnd, 0x11)   # WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+)
+        # фокус: окно игры его держит — на миг подключаемся к её потоку ввода, иначе Windows не отдаст
+        fg = user32.GetForegroundWindow()
+        mine = ctypes.windll.kernel32.GetCurrentThreadId()
+        theirs = user32.GetWindowThreadProcessId(fg, None) if fg else 0
+        attached = bool(theirs and theirs != mine and user32.AttachThreadInput(mine, theirs, True))
+        try:
+            user32.BringWindowToTop(hwnd)
+            user32.SetForegroundWindow(hwnd)
+        finally:
+            if attached:
+                user32.AttachThreadInput(mine, theirs, False)
+        return True
+    except Exception:
+        return False
+
+
 def prepare_frameless(hwnd):
     """Окну без рамки — кнопка на панели задач сворачивает и разворачивает его, как обычное (WS_MINIMIZEBOX | WS_SYSMENU),
     и острые углы в Windows 11 (жёлто-чёрный стиль — без скруглений)."""

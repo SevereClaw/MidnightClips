@@ -23,6 +23,29 @@ from midnightclips.tools import ClipTools
 from midnightclips.updater import Updater
 
 
+PLAYER_TITLE = "MidnightClips — просмотр"
+
+
+class PlayerApi:
+    """Что умеет окно быстрого просмотра (плеер поверх игры из галереи Alt+Z)."""
+
+    def __init__(self, app):
+        self._app = app
+
+    def current(self):
+        return self._app.player_state()
+
+    def step(self, delta):
+        return self._app.player_step(int(delta))
+
+    def close(self):
+        self._app.player_close(back_to_gallery=True)
+
+    def act(self, what):
+        """copy, fav, open, send:<номер канала>"""
+        return self._app.player_act(str(what))
+
+
 class App:
     def __init__(self):
         self.cfg = Config()
@@ -441,7 +464,133 @@ class App:
 
     # ------------------------------------------------ меню поверх игры (Alt+Z)
 
+    # ---- быстрый просмотр: клип из галереи Alt+Z играет прямо поверх игры, без окна программы
+
+    def player_clips(self):
+        return self.overlay_facts().get("clips") or []
+
+    def player_state(self):
+        clips = self.player_clips()
+        path = getattr(self, "player_path", None)
+        idx = next((i for i, c in enumerate(clips) if c["path"] == path), -1)
+        if idx < 0 or not os.path.isfile(path or ""):
+            return None
+        clip = clips[idx]
+        ago = max(0, int(time.time() - clip["mtime"]))
+        when = "только что" if ago < 60 else "%d мин назад" % (ago // 60) if ago < 3600 else \
+            "%d ч назад" % (ago // 3600) if ago < 86400 else time.strftime("%d.%m.%Y, %H:%M", time.localtime(clip["mtime"]))
+        return {"url": self.media.url(path), "path": path, "name": clip["name"], "when": when,
+                "size_mb": round(clip["size"] / 1048576), "favorite": bool(clip.get("favorite")),
+                "index": idx, "total": len(clips), "markers": clip.get("markers") or [],
+                "channels": [ch["name"] for ch in clip_tools.channels(self.cfg)],
+                "close_key": self.cfg["hotkey_overlay"] or "Esc"}
+
+    def player_step(self, delta):
+        clips = self.player_clips()
+        path = getattr(self, "player_path", None)
+        idx = next((i for i, c in enumerate(clips) if c["path"] == path), 0)
+        idx = max(0, min(len(clips) - 1, idx + delta))
+        if clips:
+            self.player_path = self.overlay_sel = clips[idx]["path"]
+            self.overlay_gpage = idx // 6   # галерея потом откроется на той же странице
+        return self.player_state()
+
+    def player_open(self, path):
+        """Показать клип в окне поверх игры. Окно одно: создаётся при первом просмотре, потом прячется и показывается."""
+        if not path or not os.path.isfile(path):
+            return False
+        self.player_path = path
+        win = getattr(self, "player_window", None)
+        if win is None:
+            try:
+                win = self.player_window = webview.create_window(
+                    PLAYER_TITLE, os.path.join(self.res, "ui", "player.html"), js_api=PlayerApi(self),
+                    width=1280, height=720, frameless=True, easy_drag=False, on_top=True, focus=True,
+                    background_color="#000000", hidden=True)
+                win.events.loaded += lambda: self.player_place(load=False)
+            except Exception as exc:
+                self.recorder._log("быстрый просмотр не открылся: %s" % exc)
+                self.player_window = None
+                return False
+            self.player_visible = True
+            threading.Timer(1.5, self.player_place, kwargs={"load": False}).start()
+            return True
+        self.player_visible = True
+        try:
+            win.evaluate_js("window.playerLoad && window.playerLoad()")
+        except Exception:
+            pass
+        self.player_place(load=False)
+        # меню, закрываясь, возвращает фокус игре — забираем его обратно, когда меню погаснет
+        threading.Timer(0.7, self.player_place, kwargs={"load": False}).start()
+        return True
+
+    def player_place(self, load=True):
+        """На монитор с игрой: 82% экрана по центру, поверх всего, с фокусом."""
+        win = getattr(self, "player_window", None)
+        if win is None or not getattr(self, "player_visible", False):
+            return
+        try:
+            win.show()
+        except Exception:
+            pass
+        mon = self.monitor_rect() or {"x": 0, "y": 0, "w": 1920, "h": 1080}
+        w, h = int(mon["w"] * 0.82), int(mon["h"] * 0.82)
+        hwnd = None
+        for _ in range(20):   # окно WinForms появляется не сразу
+            hwnd = winutil.app_window(PLAYER_TITLE)
+            if hwnd:
+                break
+            time.sleep(0.05)
+        if hwnd:
+            winutil.prepare_frameless(hwnd)
+            winutil.float_window(hwnd, mon["x"] + (mon["w"] - w) // 2, mon["y"] + (mon["h"] - h) // 2, w, h)
+        if load:
+            try:
+                win.evaluate_js("window.playerLoad && window.playerLoad()")
+            except Exception:
+                pass
+
+    def player_close(self, back_to_gallery=False):
+        """Спрятать плеер. back_to_gallery — снова открыть галерею меню на том же клипе (Esc в плеере)."""
+        win = getattr(self, "player_window", None)
+        if win is None or not getattr(self, "player_visible", False):
+            return False
+        self.player_visible = False
+        try:
+            win.evaluate_js("window.playerStop && window.playerStop()")
+            win.hide()
+        except Exception:
+            pass
+        if back_to_gallery and not self.toast.menu_open:
+            self.overlay_page = "gallery"
+            self.toast.toggle_menu(self.monitor_rect(), self.overlay_model, self.overlay_action)
+        return True
+
+    def player_act(self, what):
+        path = getattr(self, "player_path", None)
+        if not path or not os.path.isfile(path):
+            return None
+        self.overlay_sel = path
+        if what == "open":
+            self.player_close()
+            self.show_window()
+            self.push("open_clip", {"path": path})
+            return None
+        if what.startswith("send"):
+            ok = self.overlay_gallery_action(what if ":" in what else "send")
+            return {"text": "Отправляется в Discord — придёт уведомление" if ok else "Не получилось: проверьте канал в настройках"}
+        if what == "copy":
+            ok = self.overlay_gallery_action("copy")
+            return {"text": "Скопирован — Ctrl+V в Discord" if ok else "Не получилось скопировать"}
+        if what == "fav":
+            self.overlay_gallery_action("fav")
+            return self.player_state()
+        return None
+
     def toggle_overlay(self):
+        if self.player_close():   # открыт просмотр — та же клавиша его закрывает и возвращает в игру
+            return
         if not self.toast.menu_open:   # какие программы сейчас звучат — для переключателей звука в меню
             self.overlay_page, self.overlay_gpage, self.overlay_sel = "main", 0, None
             threading.Thread(target=self.refresh_heard_apps, daemon=True, name="heard-apps").start()
@@ -693,7 +842,7 @@ class App:
         sel = next((c for c in clips if c["path"] == self.overlay_sel), None)
         rows = []
         if sel:
-            items = [{"id": "gact:copy", "name": "Скопировать — Ctrl+V в Discord"}]
+            items = [{"id": "gact:play", "name": "▶  Смотреть"}, {"id": "gact:copy", "name": "Скопировать — Ctrl+V в Discord"}]
             chans = clip_tools.channels(self.cfg)
             if len(chans) == 1:
                 items.append({"id": "gact:send:0", "name": "Отправить в Discord"})
@@ -706,7 +855,7 @@ class App:
                      "items": [{"id": "gal:prev", "name": "◀  Новее"}, {"id": "gal:next", "name": "Старее  ▶"},
                                {"id": "page:main", "name": "← Назад   Esc"}]})
         return {"tiles": tiles, "rows": rows,
-                "hint": "Нажмите на клип, чтобы выбрать.   ПКМ по клипу — в избранное.   Esc — назад" if clips
+                "hint": "Нажатие — выбрать, второе нажатие — смотреть.   ПКМ по клипу — в избранное.   Esc — назад" if clips
                 else "Клипов пока нет.   Esc — назад"}
 
     def overlay_setting(self, key):
@@ -760,6 +909,8 @@ class App:
             self.show_window()
             self.push("open_clip", {"path": path})
             return True
+        elif what == "play":   # смотреть прямо поверх игры
+            return self.player_open(path)
         return False
 
     def overlay_voice(self):
@@ -845,6 +996,8 @@ class App:
             self.overlay_sel = None
             return False
         if ident.startswith("gal:"):
+            if self.overlay_sel == ident[4:]:   # второе нажатие по выбранному клипу — смотреть
+                return self.player_open(ident[4:])
             self.overlay_sel = ident[4:]
             return False
         if ident.startswith("gact:"):

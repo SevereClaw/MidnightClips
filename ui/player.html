@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>MidnightClips — просмотр</title>
+<style>
+/* быстрый просмотр поверх игры: клип из галереи Alt+Z */
+:root {
+  --yellow: #FFE100; --black: #000; --orange: #FF7A00; --red: #E4002B;
+  --display: "Arial Black", "Segoe UI Black", Arial, Impact, sans-serif;
+  --body: "Segoe UI", "Trebuchet MS", Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: #000; color: #fff; font: 15px var(--body); overflow: hidden; user-select: none;
+  display: flex; flex-direction: column; border: 4px solid var(--yellow); }
+button { font: inherit; cursor: pointer; }
+[hidden] { display: none !important; }
+
+.bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--yellow); color: var(--black); flex: 0 0 auto; }
+.title { min-width: 0; flex: 1 1 auto; display: flex; align-items: baseline; gap: 12px; }
+.title h1 { margin: 0; font: italic 20px var(--display); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transform: skewX(-6deg); }
+.title span { font-weight: 700; opacity: .7; white-space: nowrap; font-size: 13px; }
+.b { border: 3px solid var(--black); background: var(--black); color: var(--yellow); font-weight: 800; padding: 5px 12px;
+  transform: skewX(-8deg); white-space: nowrap; }
+.b:hover { background: #222; }
+.b.light { background: var(--yellow); color: var(--black); }
+.b.light:hover { background: #fff3a0; }
+.b.on { color: var(--orange); }
+.b:disabled { opacity: .35; cursor: default; }
+.b.discord { background: #5865F2; border-color: #5865F2; color: #fff; }
+select.b { appearance: none; padding-right: 12px; }
+
+.screen { position: relative; flex: 1 1 auto; min-height: 0; background: #000; cursor: pointer; }
+video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.big { position: absolute; left: 50%; top: 50%; width: 96px; height: 96px; margin: -48px 0 0 -48px; background: var(--yellow);
+  border: 5px solid var(--black); transform: skewX(-8deg); display: grid; place-items: center; pointer-events: none; }
+.big::after { content: ""; border-left: 34px solid var(--black); border-top: 21px solid transparent; border-bottom: 21px solid transparent; margin-left: 8px; }
+.osd { position: absolute; left: 50%; top: 18px; transform: translateX(-50%) skewX(-8deg); background: var(--black); color: var(--yellow);
+  border: 3px solid var(--yellow); font: italic 17px var(--display); padding: 6px 16px; pointer-events: none; white-space: nowrap; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; font: italic 22px var(--display); color: var(--yellow); }
+
+.controls { flex: 0 0 auto; background: var(--yellow); color: var(--black); padding: 8px 10px 6px; display: flex; flex-direction: column; gap: 6px; }
+.track { position: relative; height: 22px; background: var(--black); border: 3px solid var(--black); cursor: pointer; }
+.fill { position: absolute; left: 0; top: 0; bottom: 0; background: var(--orange); pointer-events: none; }
+.buf { position: absolute; left: 0; top: 0; bottom: 0; background: #3a3a3a; pointer-events: none; }
+.mark { position: absolute; top: -3px; bottom: -3px; width: 3px; margin-left: -1px; background: var(--red); pointer-events: none; }
+.head { position: absolute; top: -5px; bottom: -5px; width: 6px; margin-left: -3px; background: #fff; border: 2px solid var(--black); pointer-events: none; }
+.row { display: flex; align-items: center; gap: 10px; }
+.time { font: italic 17px var(--display); font-variant-numeric: tabular-nums; }
+.keys { margin-left: auto; font-size: 12px; opacity: .75; text-align: right; }
+.vol { width: 110px; accent-color: var(--black); }
+</style>
+</head>
+<body>
+  <div class="bar">
+    <div class="title"><h1 id="name">…</h1><span id="sub"></span></div>
+    <button class="b light" id="prev" title="Более новый клип (PageUp)">◀ Новее</button>
+    <button class="b light" id="next" title="Более старый клип (PageDown)">Старее ▶</button>
+    <button class="b" id="fav" title="В избранное">★</button>
+    <button class="b" id="copy" title="Скопировать файл — потом Ctrl+V в Discord">Скопировать</button>
+    <button class="b discord" id="send" title="Отправить в Discord">В Discord</button>
+    <select class="b discord" id="sendTo" title="Отправить в канал Discord" hidden></select>
+    <button class="b" id="open" title="Открыть в программе — обрезать, сжать, разрезать">В программе</button>
+    <button class="b light" id="close" title="Закрыть и вернуться в галерею (Esc)">✕</button>
+  </div>
+  <div class="screen" id="screen">
+    <video id="video" preload="auto" playsinline></video>
+    <div class="big" id="big" hidden></div>
+    <div class="osd" id="osd" hidden></div>
+    <div class="empty" id="empty" hidden>Клип не найден</div>
+  </div>
+  <div class="controls">
+    <div class="track" id="track"><div class="buf" id="buf"></div><div class="fill" id="fill"></div><div id="marks"></div><div class="head" id="head"></div></div>
+    <div class="row">
+      <button class="b" id="play" title="Пауза (пробел)">❚❚</button>
+      <span class="time" id="time">0:00 / 0:00</span>
+      <button class="b" id="mute" title="Без звука (M)">🔊</button>
+      <input class="vol" id="vol" type="range" min="0" max="1" step="0.05" value="1" aria-label="Громкость" tabindex="-1">
+      <span class="keys" id="keys"></span>
+    </div>
+  </div>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const video = $("video");
+let clip = null, osdTimer = 0, dragging = false;
+
+// ---- связь с программой (в браузере без программы — демо для проверки вида)
+let api = null;
+function demoApi() {
+  const list = ["Garry's Mod", "P3R", "Рабочий стол"].map((n, i) => ({ name: n + " 2026-12-1" + (7 - i) + " 08-11-46", i }));
+  let i = 0;
+  const st = () => ({ url: window.DEMO_VIDEO || "", path: "demo" + i, name: list[i].name, when: i ? i + " ч назад" : "только что",
+    size_mb: 42, favorite: i === 1, index: i, total: list.length, markers: [12, 33], channels: ["клипы", "Шинри"], close_key: "Alt+Z" });
+  return { current: async () => st(), step: async (d) => { i = Math.max(0, Math.min(list.length - 1, i + d)); return st(); },
+    close: async () => osd("закрыто (демо)"), act: async (w) => ({ text: "демо: " + w }) };
+}
+function whenReady(fn) {
+  if (window.pywebview && window.pywebview.api) { api = window.pywebview.api; fn(); return; }
+  let done = false;
+  window.addEventListener("pywebviewready", () => { if (!done) { done = true; api = window.pywebview.api; fn(); } });
+  setTimeout(() => { if (!done && !window.pywebview) { done = true; api = demoApi(); fn(); } }, 600);
+}
+
+// ---- вид
+function fmt(t) {
+  t = Math.max(0, t || 0);
+  const m = Math.floor(t / 60), s = Math.floor(t % 60);
+  return m >= 60 ? Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") + ":" + String(s).padStart(2, "0") : m + ":" + String(s).padStart(2, "0");
+}
+function osd(text) {
+  $("osd").textContent = text; $("osd").hidden = false;
+  clearTimeout(osdTimer); osdTimer = setTimeout(() => { $("osd").hidden = true; }, 1400);
+}
+function show(state) {
+  clip = state;
+  $("empty").hidden = !!state;
+  if (!state) { $("name").textContent = "Клип не найден"; $("sub").textContent = ""; video.removeAttribute("src"); video.load(); return; }
+  $("name").textContent = state.name;
+  $("sub").textContent = [state.when, state.size_mb + " МБ", (state.index + 1) + " из " + state.total].join("  ·  ");
+  $("prev").disabled = state.index <= 0;
+  $("next").disabled = state.index >= state.total - 1;
+  $("fav").classList.toggle("on", !!state.favorite);
+  $("fav").title = state.favorite ? "Убрать из избранного" : "В избранное";
+  const ch = state.channels || [];
+  $("send").hidden = ch.length > 1;
+  $("sendTo").hidden = ch.length <= 1;
+  $("send").disabled = !ch.length;
+  $("send").title = ch.length ? "Отправить в Discord: " + ch[0] : "Сначала добавьте канал: Настройки → Discord";
+  if (ch.length > 1) {
+    $("sendTo").innerHTML = "";
+    const head = new Option("В Discord ▾", "");
+    head.disabled = true; head.selected = true;
+    $("sendTo").add(head);
+    ch.forEach((name, i) => $("sendTo").add(new Option("→ " + name, String(i))));
+  }
+  $("keys").textContent = "Пробел — пауза · ← → — 5 с · PageUp / PageDown — другой клип · Esc — к галерее · " + state.close_key + " — в игру";
+  if (video.dataset.path !== state.path) {
+    video.dataset.path = state.path;
+    video.src = state.url;
+    video.play().catch(() => {});
+  }
+  drawMarks();
+}
+function drawMarks() {
+  const box = $("marks"); box.innerHTML = "";
+  const dur = video.duration;
+  if (!clip || !dur) return;
+  (clip.markers || []).forEach((t) => {
+    if (t > dur) return;
+    const el = document.createElement("div"); el.className = "mark"; el.style.left = (t / dur * 100) + "%"; box.appendChild(el);
+  });
+}
+function tick() {
+  const dur = video.duration || 0, t = video.currentTime || 0;
+  $("time").textContent = fmt(t) + " / " + fmt(dur);
+  const p = dur ? t / dur * 100 : 0;
+  $("fill").style.width = p + "%"; $("head").style.left = p + "%";
+  if (dur && video.buffered.length) $("buf").style.width = (video.buffered.end(video.buffered.length - 1) / dur * 100) + "%";
+  $("play").textContent = video.paused ? "▶" : "❚❚";
+  $("big").hidden = !video.paused || !clip;
+  $("mute").textContent = video.muted || video.volume === 0 ? "🔇" : "🔊";
+}
+["timeupdate", "play", "pause", "progress", "volumechange", "seeked"].forEach((e) => video.addEventListener(e, tick));
+video.addEventListener("loadedmetadata", () => { drawMarks(); tick(); });
+video.addEventListener("ended", tick);
+
+// ---- управление
+function togglePlay() { if (!clip) return; if (video.paused) video.play().catch(() => {}); else video.pause(); }
+function seekBy(d) { if (video.duration) { video.currentTime = Math.max(0, Math.min(video.duration, video.currentTime + d)); osd((d > 0 ? "+" : "−") + Math.abs(d) + " с"); } }
+function setVol(v) {
+  v = Math.max(0, Math.min(1, v));
+  video.volume = v; video.muted = false; $("vol").value = v;
+  try { localStorage.setItem("mc_player_vol", String(v)); } catch (e) { /* без памяти */ }
+  osd("Громкость " + Math.round(v * 100) + "%");
+}
+async function step(d) {
+  if (!clip) return;
+  const next = await api.step(d);
+  if (next && next.path !== clip.path) show(next);
+  else osd(d < 0 ? "Это самый новый клип" : "Это самый старый клип");
+}
+async function act(what) {
+  const res = await api.act(what);
+  if (what === "fav" && res) { show(res); osd(res.favorite ? "★ В избранном" : "Убрано из избранного"); }
+  else if (res && res.text) osd(res.text);
+}
+function close() { video.pause(); api.close(); }
+
+$("screen").addEventListener("click", togglePlay);
+$("screen").addEventListener("wheel", (e) => { e.preventDefault(); setVol(video.volume + (e.deltaY < 0 ? 0.05 : -0.05)); }, { passive: false });
+$("play").onclick = togglePlay;
+$("mute").onclick = () => { video.muted = !video.muted; };
+$("vol").oninput = () => setVol(parseFloat($("vol").value));
+$("prev").onclick = () => step(-1);
+$("next").onclick = () => step(1);
+$("fav").onclick = () => act("fav");
+$("copy").onclick = () => act("copy");
+$("send").onclick = () => act("send");
+$("sendTo").onchange = () => { const v = $("sendTo").value; $("sendTo").selectedIndex = 0; if (v !== "") act("send:" + v); };
+$("open").onclick = () => { video.pause(); act("open"); };
+$("close").onclick = close;
+
+function seekAt(x) {
+  const r = $("track").getBoundingClientRect();
+  if (video.duration) video.currentTime = Math.max(0, Math.min(1, (x - r.left) / r.width)) * video.duration;
+}
+$("track").addEventListener("pointerdown", (e) => {
+  dragging = true; $("track").setPointerCapture(e.pointerId); seekAt(e.clientX);
+});
+$("track").addEventListener("pointermove", (e) => { if (dragging) seekAt(e.clientX); });
+$("track").addEventListener("pointerup", () => { dragging = false; });
+
+document.addEventListener("keydown", (e) => {
+  if (e.target.tagName === "SELECT") return;
+  const keys = {
+    Space: togglePlay, KeyK: togglePlay, KeyM: () => { video.muted = !video.muted; },
+    ArrowLeft: () => seekBy(e.shiftKey ? -1 : -5), ArrowRight: () => seekBy(e.shiftKey ? 1 : 5),
+    ArrowUp: () => setVol(video.volume + 0.05), ArrowDown: () => setVol(video.volume - 0.05),
+    PageUp: () => step(-1), PageDown: () => step(1),
+    Home: () => { video.currentTime = 0; }, Escape: close,
+  };
+  const fn = keys[e.code];
+  if (!fn) return;
+  e.preventDefault();
+  if (e.target.tagName === "BUTTON") e.target.blur();
+  fn();
+});
+
+// ---- вызывает программа: показать выбранный клип / остановить при закрытии
+window.playerLoad = async () => {
+  if (!api) return;
+  delete video.dataset.path;   // тот же клип открыли снова — играть с начала
+  show(await api.current());
+  document.body.focus();
+};
+window.playerStop = () => {   // отпустить файл: его можно удалить, переименовать или отправить
+  video.pause();
+  video.removeAttribute("src"); video.load();
+  delete video.dataset.path;
+};
+
+try { const v = parseFloat(localStorage.getItem("mc_player_vol")); if (v >= 0 && v <= 1) { video.volume = v; $("vol").value = v; } } catch (e) { /* без памяти */ }
+whenReady(() => window.playerLoad());
+</script>
+</body>
+</html>

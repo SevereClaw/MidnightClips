@@ -78,6 +78,37 @@ def check(window):
         from webview.dom import DOMEventHandler   # то же, чем программа принимает видео из Проводника
         window.events.loaded.wait(10)
         window.dom.document.events.drop += DOMEventHandler(lambda e: None, True, True)
+
+        # ---- быстрый просмотр из галереи Alt+Z: второе окно создаётся на ходу, встаёт поверх всех в заданное место
+        result["step"] = "окно просмотра"
+        import webview
+        title = "MidnightClips — просмотр"
+        player = webview.create_window(title, html="<html><body style='background:#000'><video></video></body></html>",
+                                       frameless=True, easy_drag=False, on_top=True, width=800, height=450, hidden=True)
+        player.events.loaded.wait(15)
+        player.show()
+        phwnd = None
+        for _ in range(60):
+            phwnd = winutil.app_window(title)
+            if phwnd:
+                break
+            time.sleep(0.1)
+        assert phwnd and phwnd != hwnd, "окно просмотра не найдено"
+        mon = winutil.monitors()[0]
+        want = (mon["x"] + 100, mon["y"] + 80, 700, 400)
+        assert winutil.float_window(phwnd, *want), "окно просмотра не поставилось"
+        time.sleep(0.3)
+        got = winutil._rect(phwnd)
+        topmost = bool(ctypes.windll.user32.GetWindowLongW(phwnd, -20) & 0x8)
+        print("окно просмотра:", got, "поверх всех:", topmost, flush=True)
+        assert got == want and topmost, "окно просмотра не там или не поверх всех: %s" % (got,)
+        player.hide()
+        time.sleep(0.3)
+        assert not ctypes.windll.user32.IsWindowVisible(phwnd), "окно просмотра не спряталось"
+        player.show()
+        assert winutil.float_window(phwnd, *want) and ctypes.windll.user32.IsWindowVisible(phwnd), "окно просмотра не вернулось"
+        player.hide()
+
         result["ok"] = True
         print("ОКНО БЕЗ РАМКИ: OK", flush=True)
     except Exception as exc:  # noqa: BLE001
