@@ -385,7 +385,8 @@ def float_window(hwnd, x, y, w, h, hide_from_capture=True):
             user32.ShowWindow(hwnd, 9)   # SW_RESTORE
         want = (int(x), int(y), int(w), int(h))
         for _ in range(15):   # окно, которое только что показали, ещё может само сдвинуться — ставим, пока не встанет
-            user32.SetWindowPos(hwnd, -1, want[0], want[1], want[2], want[3], 0x0040)   # HWND_TOPMOST, SWP_SHOWWINDOW
+            # HWND_TOPMOST (-1) — указатель: целым числом в 64-битной Windows он передаётся неверно и вызов не срабатывает
+            user32.SetWindowPos(wintypes.HWND(hwnd), wintypes.HWND(-1), want[0], want[1], want[2], want[3], 0x0040)
             time.sleep(0.08)
             if _rect(hwnd) == want:
                 break
