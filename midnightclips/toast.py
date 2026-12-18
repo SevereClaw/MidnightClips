@@ -21,6 +21,17 @@ KEY = "#010203"   # этот цвет становится прозрачным 
 WIN = sys.platform == "win32"
 
 
+def _apply_style(hwnd):
+    """Применить новые стили окна сразу. Windows держит часть данных окна в кэше: без этого вызова
+    смена стилей у уже показанного полупрозрачного окна могла «заморозить» его на экране
+    (меню Alt+Z застывало в начале анимации — чаще всего при первом открытии после запуска)."""
+    try:
+        # NOSIZE | NOMOVE | NOZORDER | NOACTIVATE | FRAMECHANGED
+        ctypes.windll.user32.SetWindowPos(ctypes.c_void_p(hwnd), None, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
+    except Exception:
+        pass
+
+
 def _style(win, click_through=False, hide_from_capture=False):
     """Не активировать окно, не показывать в Alt+Tab; по желанию — пропускать клики и не попадать в запись."""
     if not WIN:
@@ -34,6 +45,7 @@ def _style(win, click_through=False, hide_from_capture=False):
         if click_through:
             style |= 0x00080000 | 0x00000020        # LAYERED | TRANSPARENT
         user32.SetWindowLongW(hwnd, -20, style)
+        _apply_style(hwnd)
         if hide_from_capture:
             user32.SetWindowDisplayAffinity(hwnd, 0x11)   # WDA_EXCLUDEFROMCAPTURE (Windows 10 2004+)
     except Exception:
@@ -57,6 +69,10 @@ class Toast(threading.Thread):
         self.menu_cursor = None  # для проверки: где курсор меню (x, y) от угла меню
         self.menu_boxes = []     # для проверки: плитки меню (x1, y1, x2, y2, id)
         self.mouse_log = []      # для проверки: последние события мыши в меню
+        self.menu_serial = 0     # номер открытия меню (для сторожа)
+        self.menu_revived = 0    # сколько раз сторож открывал застывшее меню заново
+        self.menu_settled = False   # анимация появления дошла до конца
+        self.on_log = None       # куда писать в журнал программы
 
     # ------------------------------------------------- вызывается из любых потоков
 
@@ -76,6 +92,20 @@ class Toast(threading.Thread):
         "tiles": [{"id", "title", "sub", "active", "alert", "key", "icon", "switch"}]};
         on_action(id) -> True, если после действия меню нужно закрыть."""
         self._queue.put(("menu", rect, get_model, on_action))
+
+    def _menu_watch(self, serial):
+        """Через полторы секунды после открытия: анимация должна была пройти (кадров — десятки)."""
+        if serial != self.menu_serial or not self.menu_open or self.menu_settled or self.menu_revived >= 2:
+            return
+        self.menu_revived += 1
+        note = "меню Alt+Z застыло (кадров анимации: %d) — открываю заново" % self.menu_frames[0]
+        self.errors.append(note)
+        if self.on_log:
+            try:
+                self.on_log(note)
+            except Exception:
+                pass
+        self._queue.put(("menu_revive", serial))
 
     def close_menu(self):
         self._queue.put(("menu_close",))
@@ -113,6 +143,33 @@ class Toast(threading.Thread):
                     pass
                 state[name] = None
 
+        # Уведомление: спокойный графитовый фон, тонкая рамка и узкая косая полоска цвета события
+        # (жёлтая — готово, красная — идёт запись, оранжевая — не получилось). Плавно появляется и гаснет.
+        CARD, EDGE, TITLE, TEXT = "#1C1C1F", "#34343A", "#F2F2F2", "#A9A9B0"
+        TOAST_ALPHA = 0.95
+
+        def popup_kind(title):
+            low = title.lower()
+            if low.startswith(("не ", "нет ")) or "ошиб" in low:
+                return "#FF8A3D"
+            if low.startswith("запись идёт"):
+                return "#FF4D5E"
+            return YELLOW
+
+        def popup_fade(win, start, target, steps, done=None, step=0):
+            """Плавно: прозрачность от start к target за steps кадров по ~16 мс."""
+            if state["toast"] is not win:
+                return
+            try:
+                t = (step + 1) / float(steps)
+                win.attributes("-alpha", start + (target - start) * (1 - (1 - t) ** 2))
+            except Exception:
+                return
+            if step + 1 < steps:
+                root.after(16, popup_fade, win, start, target, steps, done, step + 1)
+            elif done:
+                done()
+
         @guard
         def popup(title, text):
             close("toast")
@@ -121,19 +178,26 @@ class Toast(threading.Thread):
             win = tk.Toplevel(root)
             win.overrideredirect(True)
             win.attributes("-topmost", True)
-            win.attributes("-alpha", 0.96)
-            w, h = 360, 84
-            win.geometry("%dx%d+%d+%d" % (w, h, win.winfo_screenwidth() - w - 28, 28))
-            canvas = tk.Canvas(win, width=w, height=h, bg=BLACK, highlightthickness=0)
+            win.attributes("-alpha", 0.0)   # сначала невидимое: стили — до появления, потом плавно проявится
+            w = 340
+            canvas = tk.Canvas(win, width=w, height=70, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
             canvas.pack()
-            canvas.create_polygon(0, 0, 74, 0, 50, h, 0, h, fill=YELLOW, outline="")
-            canvas.create_rectangle(16, 24, 44, 46, fill=BLACK, outline="")
-            canvas.create_oval(25, 30, 35, 40, fill=RED, outline="")
-            canvas.create_text(92, 28, text=title, anchor="w", fill=YELLOW, font=("Arial Black", 14, "italic"))
-            canvas.create_text(92, 56, text=text, anchor="w", fill=WHITE, font=("Segoe UI", 10), width=w - 104)
+            canvas.create_text(28, 13, text=title, anchor="nw", fill=TITLE, font=("Segoe UI Semibold", 12), width=w - 40)
+            title_box = canvas.bbox("all") or (0, 0, 0, 36)
+            body = canvas.create_text(28, title_box[3] + 3, text=text, anchor="nw", fill=TEXT, font=("Segoe UI", 10), width=w - 40)
+            h = max(70, (canvas.bbox(body) or title_box)[3] + 14)   # высота — по тексту: длинный переносится, а не наезжает
+            canvas.configure(height=h)
+            # узкая косая полоска цвета события
+            canvas.create_polygon(10, 12, 16, 12, 12, h - 12, 6, h - 12, fill=popup_kind(title), outline="")
+            win.geometry("%dx%d+%d+%d" % (w + 2, h + 2, win.winfo_screenwidth() - w - 26, 24))
             _style(win)
             state["toast"] = win
-            state["toast_timer"] = root.after(2800, lambda: close("toast"))
+            popup_fade(win, 0.0, TOAST_ALPHA, 10)
+
+            def hide():
+                if state["toast"] is win:
+                    popup_fade(win, TOAST_ALPHA, 0.0, 12, lambda: close("toast") if state["toast"] is win else None)
+            state["toast_timer"] = root.after(3000, hide)
 
         @guard
         def dot(on, rect, corner):
@@ -692,6 +756,7 @@ class Toast(threading.Thread):
                 self.menu_frames[1] += 1
             elif menu["intro"] < 1.0:
                 menu["intro"] = min(1.0, (now - menu["t0"]) / OPEN_TIME)
+                self.menu_settled = menu["intro"] >= 1.0
                 win.attributes("-alpha", ALPHA * min(1.0, menu["intro"] * 2.2))
                 menu_pose()
                 self.menu_frames[0] += 1
@@ -871,6 +936,7 @@ class Toast(threading.Thread):
                     if grab is not None:
                         style |= 0x08000000                                         # NOACTIVATE: клик мышью не крадёт фокус
                     user32.SetWindowLongW(hwnd, -20, style)
+                    _apply_style(hwnd)
                     if not os.environ.get("MC_MENU_IN_CAPTURE"):   # (для проверок меню оставляют видимым в снимке)
                         user32.SetWindowDisplayAffinity(hwnd, 0x11)
                     user32.GetForegroundWindow.restype = ctypes.c_void_p
@@ -888,6 +954,14 @@ class Toast(threading.Thread):
                     pass
             self.menu_open = True
             menu_refresh()
+            menu["t0"] = menu["last"] = time.perf_counter()   # анимация — с этого момента: подготовка могла занять время
+            menu["rect"] = rect
+            self.menu_serial += 1
+            serial = self.menu_serial
+            self.menu_settled = menu["intro"] >= 1.0   # для проверок меню открывается сразу готовым
+            # сторож: меню должно ожить. Не ожило (застыло в начале анимации) — открыть заново,
+            # как сделал бы второй Alt+Z, и записать в журнал, что было
+            threading.Timer(1.5, self._menu_watch, args=(serial,)).start()
             menu_anim()
 
         def tick():
@@ -922,6 +996,11 @@ class Toast(threading.Thread):
                     menu_act(item[1])
                 elif item[0] == "menu_reload":
                     menu_reload()
+                elif item[0] == "menu_revive":
+                    if item[1] == self.menu_serial and menu["win"] is not None and not menu["closing"] and menu["intro"] < 1.0:
+                        again = (menu.get("rect"), menu["get"], menu["act"])
+                        menu_destroy()
+                        guard(menu_toggle)(*again)
                 elif item[0] == "menu_mouse":
                     guard(mouse_event)(*item[1:])
                 elif item[0] == "menu_key" and menu["key"] is not None:

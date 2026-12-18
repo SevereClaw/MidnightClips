@@ -80,6 +80,7 @@ class App:
         self.updater = Updater(data_dir(), lambda kind, data: self.push(kind, data))
         self.hotkeys = Hotkeys()
         self.toast = Toast()
+        self.toast.on_log = lambda text: self.recorder._log(text) if getattr(self, "recorder", None) else None
         self.library = Library(self.cfg, self.ffmpeg, cache_dir())
         self.sounds = SoundBank(self.cfg, self.ffmpeg, os.path.join(self.res, "assets"), cache_dir())
         # видео не из папки клипов, которые пользователь сам перетащил или выбрал для монтажа
