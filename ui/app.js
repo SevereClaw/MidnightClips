@@ -1239,13 +1239,15 @@ async function openEditor(clip, quiet) {
   edDiscord = -1;
   dropAudio();
   $("edTracks").hidden = true;
+  $("edOneTrack").hidden = true;
   renderFriends();
   video.autoplay = !quiet;   // открыли клип — он сразу играет
   video.src = await api.media_url(clip.path);
   $("edStage").focus();
   drawPlayer();
   const names = (await api.clip_tracks(clip.path)) || [];
-  if (edClip !== clip || names.length < 2) return;
+  if (edClip !== clip) return;
+  if (names.length < 2) { showOneTrack(names.length); return; }
   const list = $("edTrackList");
   list.innerHTML = "";
   names.slice(1).forEach((name, i) => {
@@ -1287,6 +1289,21 @@ async function openEditor(clip, quiet) {
   edAudio = urls.map((url) => { const a = new Audio(); a.preload = "auto"; a.src = url; return a; });
   applyTracks();
 }
+// У клипа одна общая дорожка: игру не отделить от голоса. Объясняем почему и включаем отдельные дорожки для новых клипов.
+function showOneTrack(count) {
+  if (!count) return;   // в клипе нет звука вовсе
+  const on = !!settings.separate_tracks;
+  $("edTracksOn").hidden = on;
+  $("edOneTrackNote").hidden = !on;
+  $("edOneTrackNote").textContent = on ? "Отдельные дорожки уже включены — в новых клипах игру, микрофон и Discord можно будет убавлять по отдельности" : "";
+  $("edOneTrack").hidden = false;
+}
+$("edTracksOn").addEventListener("click", async () => {
+  applySettings(await api.set_settings({ separate_tracks: true }));
+  if (edClip) showOneTrack(1);
+  osd("Отдельные дорожки включены — для новых клипов");
+  $("edStage").focus();
+});
 function closeEditor() {
   if (edBusy) api.cancel_job(edJobId || null);   // обрезку и сжатие — отменить; отправки идут дальше в фоне
   if (document.fullscreenElement) document.exitFullscreen();
