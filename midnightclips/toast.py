@@ -56,6 +56,7 @@ class Toast(threading.Thread):
         self.menu_mouse = False  # мышь у меню (игра её не получает), курсор меню рисуется сам
         self.menu_cursor = None  # для проверки: где курсор меню (x, y) от угла меню
         self.menu_boxes = []     # для проверки: плитки меню (x1, y1, x2, y2, id)
+        self.mouse_log = []      # для проверки: последние события мыши в меню
 
     # ------------------------------------------------- вызывается из любых потоков
 
@@ -286,6 +287,7 @@ class Toast(threading.Thread):
             menu["mtick"] = root.after(8, mouse_tick)
 
         def mouse_event(kind, x, y, delta):
+            self.mouse_log = (self.mouse_log + [(kind, x, y, delta)])[-20:]   # для проверок
             if menu["win"] is None or menu["closing"]:
                 return
             ident = menu_at(x, y)

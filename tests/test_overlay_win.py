@@ -124,7 +124,7 @@ if __name__ == "__main__":
     time.sleep(0.4)
     toast.menu_press("page:main")
     time.sleep(0.6)
-    assert flags["page"] == "main" and flags["hidden"] == ["gal:1"], flags
+    assert flags["page"] == "main" and flags["hidden"] == ["gal:1"], (flags, pressed, toast.menu_open, toast.errors, toast.mouse_log)
     toast.menu_press("record")
     time.sleep(1.0)
     assert toast.menu_open and flags["rec"], "после «записи» меню должно остаться открытым"
