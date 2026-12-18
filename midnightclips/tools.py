@@ -1,4 +1,4 @@
-"""Обрезка, сжатие под лимит Discord и отправка клипа по вебхуку."""
+"""Обрезка, сжатие под лимит Discord и отправка клипа по вебхуку (файлом или ссылкой из своего хранилища)."""
 import hashlib
 import json
 import os
@@ -11,7 +11,7 @@ import urllib.error
 import urllib.request
 import uuid
 
-from . import APP_NAME, __version__
+from . import APP_NAME, __version__, cloud
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 WEBHOOK_RE = re.compile(r"^https://(?:[a-z]+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+", re.I)
@@ -382,6 +382,28 @@ def post_file(url, path, filename):
         raise Fail("Нет связи с Discord: %s" % getattr(exc, "reason", exc))
 
 
+def post_message(url, content):
+    """Отправить на вебхук Discord сообщение-текст (ссылку на клип: Discord сам покажет по ней видео)."""
+    request = urllib.request.Request(url, data=json.dumps({"content": content}).encode("utf-8"), method="POST", headers={
+        "Content-Type": "application/json",
+        "User-Agent": "%s (https://github.com/SevereClaw/MidnightClips, %s)" % (APP_NAME, __version__),
+    })
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            if not 200 <= response.status < 300:
+                raise Fail("Discord ответил кодом %d." % response.status)
+    except urllib.error.HTTPError as exc:
+        reasons = {
+            401: "Discord не принял вебхук — проверьте ссылку в настройках.",
+            403: "Discord не принял вебхук — проверьте ссылку в настройках.",
+            404: "Такого вебхука нет — возможно, его удалили. Проверьте ссылку в настройках.",
+            429: "Discord просит подождать — слишком много отправок подряд.",
+        }
+        raise Fail(reasons.get(exc.code, "Discord ответил ошибкой %d." % exc.code))
+    except (urllib.error.URLError, OSError) as exc:
+        raise Fail("Нет связи с Discord: %s" % getattr(exc, "reason", exc))
+
+
 def _setting(cfg, key):
     try:
         return str(cfg[key] or "")
@@ -468,7 +490,7 @@ class ClipTools:
         segments — несколько оставленных кусков [[начало, конец], ...]: они склеиваются по порядку.
         channel — ссылка вебхука канала для отправки (None — последний выбранный или первый).
         Возвращает номер работы (она встаёт в очередь) или 0."""
-        if action not in ("trim", "compress", "send", "vertical"):
+        if action not in ("trim", "compress", "send", "vertical", "link"):
             return 0
         name = os.path.splitext(os.path.basename(path))[0]
         url = label = ""
@@ -476,6 +498,8 @@ class ClipTools:
             ch = pick_channel(self.cfg, channel)
             if ch:
                 url, label = ch["url"], ch["name"]
+        elif action == "link":
+            label = "ссылка"
         try:
             crop = max(0.0, min(1.0, float(0.5 if crop is None else crop)))
         except (TypeError, ValueError):
@@ -732,7 +756,9 @@ class ClipTools:
                 self._done(action, "Сжатый клип сохранён: %.1f МБ" % (os.path.getsize(out) / 1048576), out)
             else:
                 url = (url or "").strip()
-                if not WEBHOOK_RE.match(url):
+                if action == "link" and not cloud.settings(self.cfg):
+                    raise Fail("Сначала подключите хранилище: Настройки → Ссылки на клипы.")
+                if action == "send" and not WEBHOOK_RE.match(url):
                     raise Fail("Сначала добавьте канал: Настройки → Discord." if not url
                                else "Ссылка вебхука канала «%s» не похожа на настоящую — проверьте её в настройках." % channel)
                 source, kept = path, ""
@@ -740,6 +766,26 @@ class ClipTools:
                     source = os.path.join(self.tmp_dir, "send_trim.mp4")
                     temps.append(source)
                     self._trim(path, source, s, e)
+                link_mode = cloud.mode(self.cfg)
+                if action == "link" or link_mode == "always" or (
+                        link_mode == "big" and os.path.getsize(source) > limit_bytes):
+                    try:
+                        link = self._link(path if source == path else source, base, whole=source == path)
+                    except Fail as exc:
+                        if action == "link" or self._cancel:
+                            raise
+                        # хранилище не ответило — клип всё равно уйдёт, как раньше: сжатым файлом
+                        self._stage("Хранилище не ответило (%s) — отправляю файлом…" % exc)
+                    else:
+                        if action == "link":
+                            self._emit(self._job, "job_done", {"ok": True, "path": "", "link": link,
+                                                               "text": "Ссылка скопирована — вставьте её в чат (Ctrl+V)"})
+                            return
+                        self._stage("Отправляю ссылку в Discord…")
+                        post_message(url, link)
+                        self._emit(self._job, "job_done", {"ok": True, "path": "", "link": link,
+                                                           "text": "Ссылка на клип отправлена в «%s»" % channel})
+                        return
                 # HEVC в чате Discord не проигрывается — такой клип отправляем перекодированным в H.264
                 if os.path.getsize(source) > limit_bytes or video_codec(self.ffmpeg, path) == "hevc":
                     # Сжатый клип остаётся рядом с исходным: если Discord не примет, его можно отправить самому.
@@ -846,6 +892,86 @@ class ClipTools:
                 os.remove(part)
             except OSError:
                 pass
+
+    def _link(self, src, base, whole=False):
+        """Загрузить клип в своё хранилище и вернуть ссылку. Целый клип второй раз не загружается — ссылка
+        берётся из памяти. HEVC браузеры и Discord часто не играют — такой клип сначала перекодируется в H.264."""
+        s = cloud.settings(self.cfg)
+        if not s:
+            raise Fail("Хранилище не подключено.")
+        memo_key = ""
+        if whole:
+            try:
+                st = os.stat(src)
+                memo_key = "%s|%d|%d|%s|%s" % (os.path.normcase(os.path.abspath(src)), st.st_size, st.st_mtime_ns,
+                                               s["endpoint"], s["bucket"])
+            except OSError:
+                pass
+            known = self._links().get(memo_key) if memo_key else None
+            if known:
+                return known
+        temps = []
+        try:
+            if len(audio_tracks(self.ffmpeg, src)) > 1:
+                # отдельные дорожки (и «Голос без эффекта») наружу не уходят — только общий звук, как слышно в клипе
+                plain = os.path.join(self.tmp_dir, "link_plain.mp4")
+                temps.append(plain)
+                self._stage("Готовлю видео для ссылки…")
+                self._ffmpeg(["-i", src, "-map", "0:v", "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", plain])
+                src = plain
+            if video_codec(self.ffmpeg, src) == "hevc":
+                temps.append(os.path.join(self.tmp_dir, "link_h264.mp4"))
+                self._h264(src, temps[-1])
+                src = temps[-1]
+            self._stage("Загружаю в хранилище…", 0)
+            try:
+                link = cloud.upload(s, src, cloud.object_key(os.path.basename(base) + ".mp4"),
+                                    progress=lambda p: self._stage("Загружаю в хранилище…", p),
+                                    cancelled=lambda: self._cancel)
+            except cloud.CloudError as exc:
+                raise Fail(str(exc))
+        finally:
+            for temp in temps:
+                try:
+                    os.remove(temp)
+                except OSError:
+                    pass
+        if memo_key:
+            links = self._links()
+            links[memo_key] = link
+            try:
+                path = self._links_path()
+                with open(path + ".tmp", "w", encoding="utf-8") as f:
+                    json.dump(dict(list(links.items())[-500:]), f, ensure_ascii=False)
+                os.replace(path + ".tmp", path)
+            except OSError:
+                pass
+        return link
+
+    def _links_path(self):
+        """Память загруженных клипов — рядом с настройками."""
+        where = getattr(self.cfg, "path", None)
+        if where:
+            return os.path.join(os.path.dirname(where), "cloud_links.json")
+        from .config import data_dir
+        return os.path.join(data_dir(), "cloud_links.json")
+
+    def _links(self):
+        try:
+            with open(self._links_path(), encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _h264(self, src, out):
+        """Перекодировать клип в H.264 почти без потери качества (для ссылки: HEVC в браузере часто не играет)."""
+        duration = probe(self.ffmpeg, src)[0]
+        self._ffmpeg(["-i", src, "-map", "0:v", "-map", "0:a?", "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                      "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out],
+                     duration=duration, label="Готовлю видео для ссылки…")
+        if not os.path.isfile(out) or os.path.getsize(out) == 0:
+            raise Fail("Не получилось подготовить видео для ссылки.")
 
     def _fresh(self, ready, src, limit_bytes):
         """Готовый сжатый клип годится для отправки: не старее исходника, в пределах лимита, H.264

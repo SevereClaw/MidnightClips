@@ -590,6 +590,46 @@ def copy_file_to_clipboard(path):
         return False
 
 
+def copy_text_to_clipboard(text):
+    """Положить текст в буфер обмена (ссылку на клип)."""
+    if not WIN or not text:
+        return False
+    CF_UNICODETEXT, GMEM_MOVEABLE = 13, 0x0002
+    kernel32.GlobalAlloc.restype = wintypes.HGLOBAL
+    kernel32.GlobalAlloc.argtypes = [wintypes.UINT, ctypes.c_size_t]
+    kernel32.GlobalLock.restype = ctypes.c_void_p
+    kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+    kernel32.GlobalFree.argtypes = [wintypes.HGLOBAL]
+    user32.SetClipboardData.restype = wintypes.HANDLE
+    user32.SetClipboardData.argtypes = [wintypes.UINT, wintypes.HANDLE]
+    user32.OpenClipboard.argtypes = [wintypes.HWND]
+    data = (text + "\0").encode("utf-16-le")
+    for _attempt in range(10):   # буфер обмена может быть ненадолго занят другой программой
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.05)
+    else:
+        return False
+    try:
+        user32.EmptyClipboard()
+        handle = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
+        if not handle:
+            return False
+        pointer = kernel32.GlobalLock(handle)
+        if not pointer:
+            kernel32.GlobalFree(handle)
+            return False
+        ctypes.memmove(pointer, data, len(data))
+        kernel32.GlobalUnlock(handle)
+        if not user32.SetClipboardData(CF_UNICODETEXT, handle):
+            kernel32.GlobalFree(handle)   # не взял — память наша
+            return False
+        return True
+    finally:
+        user32.CloseClipboard()
+
+
 def play_sound(path):
     if not WIN or not os.path.isfile(path):
         return

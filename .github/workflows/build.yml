@@ -78,6 +78,10 @@ jobs:
         run: python tests/test_discord_bot.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить ссылки на клипы (хранилище S3, ссылка в Discord)
+        run: python tests/test_cloud.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить окна поверх экрана
         run: python tests/test_overlay_win.py
         env:

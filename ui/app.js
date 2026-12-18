@@ -12,7 +12,7 @@ const demo = {
     clips_dir: "", clips_dir_resolved: "C:\\Users\\you\\Videos\\MidnightClips", buffer_enabled: true,
     buffer_seconds: 60, fps: 60, height: 0, bitrate_mbps: 12, monitor: 0, encoder: "auto", capture: "auto",
     audio: true, mic: "", audio_offset_ms: 0, hotkey_clip: "Alt+F10", hotkey_record: "Alt+F9", hotkey_overlay: "Alt+Z", hotkey_marker: "Alt+F6", hotkey_clip_a: "Alt+F8", clip_a_seconds: 30, hotkey_clip_b: "Alt+F7", clip_b_seconds: 15,
-    folder_per_game: true, sound: true, toast: true, autostart: false, auto_update: true, discord_webhook: "https://discord.com/api/webhooks/1/demo", discord_channels: '[{"name": "клипы", "url": "https://discord.com/api/webhooks/1/demo"}, {"name": "мемы", "url": "https://discord.com/api/webhooks/2/demo"}]', discord_channel: "", discord_limit_mb: 10, cleanup_days: 0, cleanup_gb: 0, capture_target: "game", window_exe: "p3r.exe", app_volumes: '{"discord.exe": {"on": true, "vol": 60}}', audio_mode: "apps", mic_on: true, separate_tracks: true, mic: "Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)", clean_voice: true, syv_mic_device: "Микрофон (Fifine K669)", game_include: "", game_exclude: "", cursor: true, preset_record: "Высокое качество", buffer_storage: "auto", rec_volume_system: 60, rec_volume_mic: 100, indicator: true, indicator_corner: "tl", sound_volume: 100, sound_saved: "C:\\Sounds\\velvet.mp3", sound_rec_on: "", sound_rec_off: "", sound_error: "",
+    folder_per_game: true, sound: true, toast: true, autostart: false, auto_update: true, discord_webhook: "https://discord.com/api/webhooks/1/demo", discord_channels: '[{"name": "клипы", "url": "https://discord.com/api/webhooks/1/demo"}, {"name": "мемы", "url": "https://discord.com/api/webhooks/2/demo"}]', discord_channel: "", discord_limit_mb: 10, cloud_mode: "big", cloud_endpoint: "https://0123abcd.r2.cloudflarestorage.com", cloud_bucket: "clips", cloud_key_id: "a1b2c3d4e5", cloud_secret: "demo-secret", cloud_region: "", cloud_public_url: "https://pub-demo.r2.dev", cleanup_days: 0, cleanup_gb: 0, capture_target: "game", window_exe: "p3r.exe", app_volumes: '{"discord.exe": {"on": true, "vol": 60}}', audio_mode: "apps", mic_on: true, separate_tracks: true, mic: "Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)", clean_voice: true, syv_mic_device: "Микрофон (Fifine K669)", game_include: "", game_exclude: "", cursor: true, preset_record: "Высокое качество", buffer_storage: "auto", rec_volume_system: 60, rec_volume_mic: 100, indicator: true, indicator_corner: "tl", sound_volume: 100, sound_saved: "C:\\Sounds\\velvet.mp3", sound_rec_on: "", sound_rec_off: "", sound_error: "",
   },
   clips: [
     ["P3R 2026-11-12 21-40-03", "P3R", 60, 88e6, 0], ["P3R 2026-11-12 21-12-47", "P3R", 60, 91e6, 0],
@@ -97,6 +97,8 @@ const demoApi = {
     return { url, name, channels: demo.settings.discord_channels };
   },
   open_discord_invite: async () => true,
+  copy_text: async () => true,
+  cloud_check: async () => (demo.settings.cloud_public_url ? { ok: true } : { ok: false, error: "Вставьте публичный адрес корзины." }),
   cancel_job: async (id) => { demoCancel.add(id); return true; },
 };
 let demoJobs = 0;
@@ -105,12 +107,13 @@ function demoJob(p, action, channel) {
   const id = ++demoJobs;
   const clip = demo.clips.find((c) => c.path === p);
   const ch = channelsList().find((c) => c.url === channel) || channelsList()[0] || { name: "" };
-  const base = { id, action, name: clip ? clip.name : p, channel: action === "send" ? ch.name : "" };
+  const base = { id, action, name: clip ? clip.name : p, channel: action === "send" ? ch.name : action === "link" ? "ссылка" : "" };
   let n = 0;
   const timer = setInterval(() => {
     n += 10;
     if (demoCancel.has(id)) { clearInterval(timer); window.onBackendEvent("job_done", { ...base, ok: false, text: "Отменено.", path: "" }); return; }
     window.onBackendEvent("job", { ...base, stage: action === "send" && n > 60 ? "Отправляю в Discord…" : "Сжимаю до 10 МБ…", percent: action === "send" && n > 60 ? null : n });
+    if (n >= 100 && action === "link") { clearInterval(timer); window.onBackendEvent("job_done", { ...base, ok: true, path: "", link: "https://pub-demo.r2.dev/clips/2026-12/a1b2c3d4e5-demo.mp4", text: "Ссылка скопирована — вставьте её в чат (Ctrl+V)" }); return; }
     if (n >= 100) { clearInterval(timer); window.onBackendEvent("job_done", { ...base, ok: id % 4 !== 0, text: id % 4 ? (action === "send" ? "Клип отправлен в «" + ch.name + "»" : "Готово (демо)") : "Discord просит подождать — слишком много отправок подряд.", path: "" }); }
   }, 400);
   return id;
@@ -1339,6 +1342,13 @@ async function runAction(action) {
     a = segs[0].a; b = segs[segs.length - 1].b;
     if (segs.length > 1) parts = segs.map((g) => [g.a, g.b]);
   }
+  if (action === "link") {   // загрузка в хранилище — тоже в фоне, ссылка сама попадёт в буфер обмена
+    const id = await api.clip_action(edClip.path, "link", a, b, pickedTracks(), parts, null);
+    if (!id) { flash("Не получилось поставить клип в очередь", true); return; }
+    sendUpsert({ id, name: niceName(edClip.name), channel: "ссылка", stage: "Готовлю…", percent: null });
+    osd("Загружаю → ссылка");
+    return;
+  }
   if (action === "send") {   // отправка уходит в фон: окно свободно, можно сразу открывать следующий клип
     const chans = channelsList();
     if (!chans.length) { flash("Сначала добавьте канал: Настройки → Discord", true); return; }
@@ -1359,7 +1369,7 @@ async function runAction(action) {
   else if (edBusy) edJobId = id;
 }
 function routeJob(data, done) {
-  if (data.action === "send") (done ? sendDone : sendUpsert)(data);
+  if (data.action === "send" || data.action === "link") (done ? sendDone : sendUpsert)(data);
   else if (data.action === "montage") (done ? mvFinishJob : mvShowJob)(data);
   else (done ? finishJob : showJob)(data);
 }
@@ -1479,6 +1489,7 @@ function cutSilence() {
 $("cutSilence").onclick = cutSilence;
 $("edCompress").onclick = () => runAction("compress");
 $("edSend").onclick = () => runAction("send");
+$("edLink").onclick = () => runAction("link");
 
 // ---------------------------------------------------------------- Discord: каналы и отправка в фоне
 // Каждая отправка встаёт в очередь и идёт сама: окно клипа свободно, можно сразу открыть и кинуть следующий.
@@ -1587,9 +1598,9 @@ function sendUpsert(d) {
 function sendDone(d) {
   sendsFinished.add(d.id);
   const item = sends.get(d.id) || { id: d.id };
-  Object.assign(item, { name: d.name || item.name, channel: d.channel || item.channel, state: d.ok ? "ok" : "err", text: d.text || "" });
+  Object.assign(item, { name: d.name || item.name, channel: d.channel || item.channel, state: d.ok ? "ok" : "err", text: d.text || "", link: d.link || "" });
   sends.set(d.id, item);
-  if (d.ok) setTimeout(() => { sends.delete(d.id); renderSends(); }, 7000);
+  if (d.ok) setTimeout(() => { sends.delete(d.id); renderSends(); }, d.link ? 20000 : 7000);
   else if (d.text === "Отменено.") setTimeout(() => { sends.delete(d.id); renderSends(); }, 2500);
   if (d.path || d.ok) loadClips();   // рядом могла остаться сжатая копия
   renderSends();
@@ -1615,7 +1626,7 @@ function renderSends() {
     name.textContent = name.title = it.name || "Клип";
     const ch = document.createElement("span");
     ch.className = "send-ch";
-    ch.textContent = it.channel ? "# " + it.channel : "";
+    ch.textContent = it.channel ? (it.channel === "ссылка" ? "🔗 " : "# ") + it.channel : "";
     const x = document.createElement("button");
     x.className = "send-x";
     x.textContent = "×";
@@ -1637,6 +1648,14 @@ function renderSends() {
     const note = document.createElement("small");
     note.textContent = it.state === "run" ? (it.stage || "") + (it.percent != null ? " " + it.percent + "%" : "") : it.text;
     row.appendChild(note);
+    if (it.link) {   // ссылка на клип в хранилище — можно скопировать ещё раз
+      const copy = document.createElement("button");
+      copy.className = "link send-copy";
+      copy.textContent = "Скопировать ссылку";
+      copy.title = it.link;
+      copy.onclick = async () => { const ok = await api.copy_text(it.link); copy.textContent = ok ? "Скопировано" : "Не вышло"; };
+      row.appendChild(copy);
+    }
     list.appendChild(row);
   });
   document.documentElement.style.setProperty("--sends-h", ($("sends").offsetHeight + 12) + "px");   // сообщения — над панелью
@@ -2334,6 +2353,9 @@ function applySettings(s) {
   if (s.moving) $("moveBox").hidden = false;
   $("edCompress").textContent = "Сжать до " + s.discord_limit_mb + " МБ";
   renderChannels();
+  const cloudReady = ["cloud_endpoint", "cloud_bucket", "cloud_key_id", "cloud_secret", "cloud_public_url"].every((k) => (s[k] || "").trim());
+  $("edLink").hidden = !cloudReady;
+  $("btnCloudCheck").disabled = !cloudReady;
   $("volText").textContent = s.sound_volume + "%" + (s.sound_volume > 100 ? " — громче исходного файла" : "");
   // голос без эффекта: только когда микрофон — шина Voicemeeter (там эффекты Steal Your Voice)
   const vmMic = /voicemeeter/i.test(s.mic || "");
@@ -2363,6 +2385,18 @@ document.querySelectorAll("[data-key]").forEach((el) => {
     saveSetting(el.dataset.key, value);
   });
 });
+
+// Ссылки на клипы: проверка хранилища
+$("btnCloudCheck").onclick = async () => {
+  const btn = $("btnCloudCheck"), status = $("cloudStatus");
+  btn.disabled = true;
+  status.classList.remove("warn");
+  status.textContent = "Проверяю…";
+  const r = await api.cloud_check();
+  btn.disabled = false;
+  status.classList.toggle("warn", !r.ok);
+  status.textContent = r.ok ? "Работает: загрузка и публичный адрес в порядке" : r.error;
+};
 
 // Наборы настроек: готовые и свои
 let presets = [];

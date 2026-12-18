@@ -250,7 +250,7 @@ h1 {
   text-shadow: 4px 4px 0 var(--white);
 }
 .head-tools { display: flex; gap: 10px; align-items: center; }
-input[type="search"], input[type="text"], input[type="number"], select {
+input[type="search"], input[type="text"], input[type="password"], input[type="number"], select {
   background: var(--white); border: 3px solid var(--black); border-radius: 0;
   padding: 6px 10px; min-width: 0; user-select: text;
 }
@@ -618,6 +618,9 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .bot { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; max-width: 470px; }
 .bot-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 #botToken { width: 250px; }
+.cloud-field { width: 300px; }
+.send-copy { align-self: flex-start; margin-top: 4px; color: var(--yellow); border-bottom-color: var(--yellow); }
+.send-copy:hover { background: var(--yellow); color: var(--black); }
 #botServers { display: flex; flex-direction: column; gap: 10px; width: 100%; }
 .bot-server h3 { margin: 0 0 6px; font-size: 13px; text-transform: uppercase; font-style: italic; }
 .bot-server small.warn { display: block; margin-bottom: 6px; color: var(--red); font-weight: 700; }

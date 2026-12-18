@@ -6,7 +6,7 @@ import sys
 import threading
 import time
 
-from midnightclips import APP_NAME, __version__, winutil
+from midnightclips import APP_NAME, __version__, cloud, winutil
 from midnightclips.config import CAPTURE_KEYS, Config, cache_dir, data_dir, default_clips_dir, resource_dir
 from midnightclips.hotkeys import Hotkeys
 from midnightclips.library import Library
@@ -1093,6 +1093,9 @@ class App:
             self._overlay_jobs.discard(payload.get("id"))
             self.toast.show(("Discord" if payload.get("ok") else "Не отправилось") + ": " + payload.get("name", "")[:40],
                             payload.get("text", ""))
+        if kind == "job_done" and payload.get("ok") and payload.get("action") == "link" and payload.get("link"):
+            if not winutil.copy_text_to_clipboard(payload["link"]):
+                payload["text"] = "Ссылка готова — скопируйте её кнопкой ниже"
         if kind == "job_done":
             self.sound("saved" if payload.get("ok") else "error")
         self.push(kind, payload)
@@ -1430,6 +1433,20 @@ class Api:
             winutil.reveal(path)
             return True
         return False
+
+    def copy_text(self, text):
+        """Положить текст (ссылку на клип) в буфер обмена."""
+        return winutil.copy_text_to_clipboard(str(text or "")[:2000])
+
+    def cloud_check(self):
+        """Проверить хранилище для ссылок: {"ok": True, "link"} или {"ok": False, "error"}."""
+        s = cloud.settings(self._app.cfg)
+        if not s:
+            return {"ok": False, "error": "Заполните все поля выше."}
+        try:
+            return {"ok": True, "link": cloud.check(s, os.path.join(cache_dir(), "tmp"))}
+        except cloud.CloudError as exc:
+            return {"ok": False, "error": str(exc)}
 
     def copy_clip(self, path):
         if self._app.library.inside(path) and os.path.isfile(path):

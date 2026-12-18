@@ -91,6 +91,13 @@ DEFAULTS = {
     "discord_channel": "",      # ссылка канала, выбранного в прошлый раз
     "discord_bot_token": "",    # токен своего бота Discord: показать серверы и каналы, вебхуки делаются сами
     "discord_limit_mb": 10,     # предел размера файла при сжатии и отправке
+    "cloud_mode": "big",        # ссылка вместо файла: off — никогда, big — если файл больше предела, always — всегда
+    "cloud_endpoint": "",       # адрес хранилища S3 (у R2: https://<id аккаунта>.r2.cloudflarestorage.com)
+    "cloud_bucket": "",         # корзина
+    "cloud_key_id": "",         # Access Key ID
+    "cloud_secret": "",         # Secret Access Key
+    "cloud_region": "",         # регион (пусто — auto, как у R2)
+    "cloud_public_url": "",     # публичный адрес корзины: https://pub-….r2.dev или свой домен
     "clean_voice": True,        # микрофон с шины Voicemeeter + эффекты Steal Your Voice: писать и голос без эффекта
     "syv_mic_device": "",       # какое устройство у Steal Your Voice микрофон (узнаётся у него само)
 }
