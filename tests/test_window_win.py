@@ -94,6 +94,7 @@ def check(window):
                 break
             time.sleep(0.1)
         assert phwnd and phwnd != hwnd, "окно просмотра не найдено"
+        print("окно просмотра показано:", winutil._rect(phwnd), flush=True)
         mon = winutil.monitors()[0]
         want = (mon["x"] + 100, mon["y"] + 80, 700, 400)
         assert winutil.float_window(phwnd, *want), "окно просмотра не поставилось"
