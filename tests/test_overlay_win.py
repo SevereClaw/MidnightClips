@@ -157,11 +157,10 @@ if __name__ == "__main__":
     print("меню без фокуса: клавиши дошли, активное окно не сменилось", flush=True)
 
     # мышь в меню: игре не достаётся ничего — системный курсор стоит, меню ведёт свой курсор и нажимается мышью
-    class POINT(ctypes.Structure):
-        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+    from ctypes import wintypes
 
     def cursor():
-        pt = POINT()
+        pt = wintypes.POINT()
         user32.GetCursorPos(ctypes.byref(pt))
         return pt.x, pt.y
 
