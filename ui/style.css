@@ -748,3 +748,42 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .ed-stage:fullscreen > :not(.ed-screen) { transition: opacity .45s ease; }
 .ed-stage.is-idle > :not(.ed-screen) { opacity: 0; }
 .ed-stage.is-idle, .ed-stage.is-idle * { cursor: none !important; }
+
+/* ------------------------------------------------ окно клипа: панель под видео
+   Правка — лёгкие кнопки в рамке группами; звук — в одной рамке ровными колонками;
+   итог — две группы с подписями «Сохранить» и «Поделиться», справа — «Открыть в плеере» и «?». */
+.cut-bar { gap: 8px 14px; }
+.cgroup { display: inline-flex; }
+.cgroup .cbtn + .cbtn { margin-left: -3px; }   /* кнопки группы — вплотную, общая рамка */
+.cut-bar .cbtn { background: var(--white); color: var(--black); box-shadow: inset 0 0 0 3px var(--black); height: 30px; padding: 0 11px; }
+.cut-bar .cbtn:hover { background: var(--black); color: var(--yellow); }
+.cut-bar .cbtn:disabled { background: var(--white); color: var(--black); opacity: .35; }
+.cut-bar .cbtn-add { background: var(--black); color: var(--white); box-shadow: none; }
+.cut-bar .cbtn-add:hover { background: var(--orange); color: var(--black); }
+.cut-bar strong { order: 99; margin: 0 0 0 auto; font-size: 13px; font-weight: 700; color: #4d4400;
+  min-width: 0; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ed-sound { display: flex; flex-direction: column; gap: 6px; padding: 7px 12px; border: 3px solid var(--black); background: rgba(255,255,255,.28); }
+.ed-sound:not(:has(> .tracks:not([hidden]))) { display: none; }
+.ed-sound .tracks { padding-left: 0; gap: 6px 14px; align-items: center; }
+.ed-sound .tracks > strong { width: 66px; flex: none; font-size: 12px; text-transform: uppercase; font-style: italic; letter-spacing: .02em; }
+.ed-sound .tracks > small { flex-basis: 100%; padding-left: 80px; font-size: 12px; color: #4d4400; }
+#edTrackList, #edFriendList { display: flex; flex-wrap: wrap; gap: 6px 10px; flex: 1; min-width: 0; }
+.ed-sound .track-item { gap: 6px; padding: 3px 8px 3px 4px; background: var(--white); box-shadow: inset 0 0 0 2px var(--black); }
+.ed-sound .tracks label { gap: 6px; font-size: 13px; white-space: nowrap; }
+.ed-sound input[type="checkbox"] { width: 34px; height: 20px; border-width: 2px; transform: none; }
+.ed-sound input[type="checkbox"]::after { width: 12px; height: 12px; top: 2px; left: 2px; }
+.ed-sound input[type="checkbox"]:checked::after { left: 16px; }
+.ed-sound .tvol { width: 70px; }
+.ed-sound .tvol:disabled { opacity: .35; cursor: default; }
+.ed-sound .tvol-pct { width: 32px; text-align: right; color: #4d4400; }   /* место под «40%» — ползунки не прыгают */
+#edFriendList label i { width: 9px; height: 9px; margin-right: 0; }
+.ed-sound .track-item:has(input[type="checkbox"]:not(:checked)) label { color: #777; text-decoration: line-through; }
+
+.editor-actions { align-items: center; gap: 10px 18px; padding-left: 0; }
+.agroup { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.agroup-label { font-style: italic; font-weight: 800; font-size: 11px; text-transform: uppercase; color: #4d4400; margin-right: 2px; }
+.editor-actions .mini { padding: 8px 14px; }
+.ed-more { display: inline-flex; gap: 8px; margin-left: auto; }
+.ed-more .mini-quiet { margin-left: 0; }
+@media (max-width: 1100px) { .agroup-label { display: none; } }

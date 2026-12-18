@@ -444,42 +444,60 @@
       </div>
     </div>
     <div class="cut-bar">
-      <strong id="trimText"></strong>
-      <button class="cbtn" id="cutSplit" title="Разрезать кусок там, где сейчас метка (S)"><svg viewBox="0 0 24 24"><path d="M9.6 7.2a3.6 3.6 0 10-1.4 1.6L10.6 12l-2.4 3.2a3.6 3.6 0 101.4 1.6L12 13.6l7.6 10H23L13.4 12 23 .4h-3.4L12 10.4zM6.6 7.4a1.8 1.8 0 110-3.6 1.8 1.8 0 010 3.6zm0 12.8a1.8 1.8 0 110-3.6 1.8 1.8 0 010 3.6z"/></svg>Разрезать</button>
-      <button class="cbtn" id="cutDelete" title="Убрать выбранный кусок из клипа (Delete)">Убрать кусок</button>
-      <button class="cbtn" id="trimSetStart" title="Начало куска — здесь (I)">[ Начало здесь</button>
-      <button class="cbtn" id="trimSetEnd" title="Конец куска — здесь (O)">Конец здесь ]</button>
-      <button class="cbtn" id="markAdd" title="Поставить отметку здесь (B). Q и E — к предыдущей и следующей отметке, правая кнопка по флажку — убрать">⚑ Отметка</button>
-      <button class="cbtn" id="cutSilence" title="Вырезать места, где 2 секунды и дольше тихо (по звуковой волне). Ctrl+Z — вернуть">Убрать тишину</button>
-      <button class="cbtn" id="cutUndo" title="Отменить (Ctrl+Z)">↶</button>
-      <button class="cbtn" id="trimReset" title="Вернуть весь клип одним куском">Весь клип</button>
+      <span class="cgroup" role="group" aria-label="Куски">
+        <button class="cbtn" id="cutSplit" title="Разрезать кусок там, где сейчас метка (S)"><svg viewBox="0 0 24 24"><path d="M9.6 7.2a3.6 3.6 0 10-1.4 1.6L10.6 12l-2.4 3.2a3.6 3.6 0 101.4 1.6L12 13.6l7.6 10H23L13.4 12 23 .4h-3.4L12 10.4zM6.6 7.4a1.8 1.8 0 110-3.6 1.8 1.8 0 010 3.6zm0 12.8a1.8 1.8 0 110-3.6 1.8 1.8 0 010 3.6z"/></svg>Разрезать</button>
+        <button class="cbtn" id="cutDelete" title="Убрать выбранный кусок из клипа (Delete)">Убрать кусок</button>
+      </span>
+      <span class="cgroup" role="group" aria-label="Края куска">
+        <button class="cbtn" id="trimSetStart" title="Начало куска — здесь (I)">[ Начало</button>
+        <button class="cbtn" id="trimSetEnd" title="Конец куска — здесь (O)">Конец ]</button>
+      </span>
+      <span class="cgroup" role="group" aria-label="Ещё">
+        <button class="cbtn" id="markAdd" title="Поставить отметку здесь (B). Q и E — к предыдущей и следующей отметке, правая кнопка по флажку — убрать">⚑ Отметка</button>
+        <button class="cbtn" id="cutSilence" title="Вырезать места, где 2 секунды и дольше тихо (по звуковой волне). Ctrl+Z — вернуть">Убрать тишину</button>
+      </span>
+      <span class="cgroup" role="group" aria-label="Отмена">
+        <button class="cbtn" id="cutUndo" title="Отменить (Ctrl+Z)" aria-label="Отменить">↶</button>
+        <button class="cbtn" id="trimReset" title="Вернуть весь клип одним куском">Весь клип</button>
+      </span>
       <button class="cbtn cbtn-add" id="cutToMontage" title="Добавить оставленные куски в монтаж — потом их можно склеить с кусками других клипов">＋ В монтаж</button>
+      <strong id="trimText"></strong>
     </div>
-    <div class="tracks" id="edTracks" hidden>
-      <strong>Звук в клипе</strong>
-      <span id="edTrackList"></span>
-      <small id="edTrackNote" hidden>В этом окне пока слышно всё — выбор применится в сохранённом клипе</small>
-    </div>
-    <div class="tracks" id="edFriends" hidden>
-      <strong>Друзья в Discord</strong>
-      <span id="edFriendList"></span>
-      <small id="edFriendNote" hidden></small>
+    <div class="ed-sound">
+      <div class="tracks" id="edTracks" hidden>
+        <strong>Звук</strong>
+        <span id="edTrackList"></span>
+        <small id="edTrackNote" hidden>В этом окне пока слышно всё — выбор применится в сохранённом клипе</small>
+      </div>
+      <div class="tracks" id="edFriends" hidden>
+        <strong>Друзья</strong>
+        <span id="edFriendList"></span>
+        <small id="edFriendNote" hidden></small>
+      </div>
     </div>
     <div class="editor-actions" id="edActions">
-      <button class="mini" id="edTrim">Сохранить обрезку</button>
-      <button class="mini" id="edCompress">Сжать</button>
-      <button class="mini" id="edGif" title="GIF из выбранного отрезка (до 30 секунд) — для чатов, где видео не играет. Сразу копируется: вставьте через Ctrl+V">GIF</button>
-      <span class="send-group">
-        <button class="mini" id="edVertical" title="Вертикальное видео 9:16 для Shorts, TikTok и Reels — рамку можно двигать по кадру">Вертикально 9:16</button>
-        <button class="mini mini-x" id="edCropCancel" title="Не делать вертикальное (Esc)" aria-label="Отмена" hidden>✕</button>
+      <span class="agroup" role="group" aria-label="Сохранить">
+        <em class="agroup-label">Сохранить</em>
+        <button class="mini" id="edTrim">Обрезку</button>
+        <button class="mini" id="edCompress">Сжать</button>
+        <button class="mini" id="edGif" title="GIF из выбранного отрезка (до 30 секунд) — для чатов, где видео не играет. Сразу копируется: вставьте через Ctrl+V">GIF</button>
+        <span class="send-group">
+          <button class="mini" id="edVertical" title="Вертикальное видео 9:16 для Shorts, TikTok и Reels — рамку можно двигать по кадру">9:16</button>
+          <button class="mini mini-x" id="edCropCancel" title="Не делать вертикальное (Esc)" aria-label="Отмена" hidden>✕</button>
+        </span>
       </span>
-      <span class="send-group">
-        <button class="mini mini-discord" id="edSend" title="Клип уйдёт в фоне — можно сразу открывать следующий">Отправить в Discord</button>
-        <select id="edChannel" title="В какой канал отправить" aria-label="Канал Discord" hidden></select>
+      <span class="agroup" role="group" aria-label="Поделиться">
+        <em class="agroup-label">Поделиться</em>
+        <span class="send-group">
+          <button class="mini mini-discord" id="edSend" title="Клип уйдёт в фоне — можно сразу открывать следующий">В Discord</button>
+          <select id="edChannel" title="В какой канал отправить" aria-label="Канал Discord" hidden></select>
+        </span>
+        <button class="mini" id="edLink" title="Загрузить клип в ваше хранилище и скопировать ссылку — её можно вставить куда угодно" hidden>🔗 Ссылка</button>
       </span>
-      <button class="mini" id="edLink" title="Загрузить клип в ваше хранилище и скопировать ссылку — её можно вставить куда угодно" hidden>Ссылка</button>
-      <button class="mini mini-quiet" id="edOpen">Открыть в плеере</button>
-      <button class="mini mini-quiet ed-keys-btn" id="edKeysBtn" title="Клавиши окна клипа" aria-expanded="false">?</button>
+      <span class="ed-more">
+        <button class="mini mini-quiet" id="edOpen" title="Открыть клип в плеере Windows">↗ В плеере</button>
+        <button class="mini mini-quiet ed-keys-btn" id="edKeysBtn" title="Клавиши окна клипа" aria-expanded="false">?</button>
+      </span>
     </div>
     <small class="ed-keys" id="edKeys" hidden>Пробел — пауза · ← → — 5 с (с Shift — 1 с) · , . — по кадру · S — разрезать · Delete — убрать кусок · B — отметка, Q / E — к отметкам · I и O — начало и конец куска · Ctrl+Z — отменить · F — на весь экран · Esc — убрать рамку 9:16 или закрыть · PageUp и PageDown — другой клип</small>
     <div class="job" id="edJob" hidden>

@@ -715,9 +715,10 @@ function drawTrim() {
     : "Кусков: " + segs.length + " · вместе " + fmtTime(kept) + " из " + fmtTime(dur);
   const picked = pickedTracks() !== null || friendsOff();
   $("edTrim").disabled = (whole && !picked) || edBusy;
-  $("edTrim").textContent = segs.length > 1 ? "Сохранить склейку из " + segs.length + " " + plural(segs.length, "куска", "кусков", "кусков")
-    : whole && pickedTracks() === null && friendsOff() ? (friendsMuted() ? "Сохранить без выключенных друзей" : "Сохранить с громкостью друзей")
-    : whole && picked ? "Сохранить с этими дорожками" : "Сохранить обрезку";
+  // подпись группы уже «Сохранить» — на кнопке только что именно
+  $("edTrim").textContent = segs.length > 1 ? "Склейку из " + segs.length + " " + plural(segs.length, "куска", "кусков", "кусков")
+    : whole && pickedTracks() === null && friendsOff() ? (friendsMuted() ? "Без выключенных друзей" : "С громкостью друзей")
+    : whole && picked ? "С этими дорожками" : "Обрезку";
   $("edCompress").textContent = (segs.length > 1 ? "Склеить и сжать до " : "Сжать до ") + settings.discord_limit_mb + " МБ";
   const gifLong = keptLength() > 30;   // GIF — только для коротких моментов
   $("edGif").disabled = edBusy || gifLong;
@@ -1457,7 +1458,7 @@ function videoRect() {   // где на экране сама картинка (
 }
 function drawCrop() {
   const on = !$("edCrop").hidden;
-  $("edVertical").textContent = on ? "Сохранить 9:16" : "Вертикально 9:16";
+  $("edVertical").textContent = on ? "Сохранить 9:16" : "9:16";
   $("edVertical").classList.toggle("is-armed", on);
   $("edCropCancel").hidden = !on;
   if (!on) return;
