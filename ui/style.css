@@ -503,7 +503,8 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .tl-vrow b { position: absolute; left: 0; top: -1px; z-index: 1; font-size: 10.5px; line-height: 15px; padding: 0 6px; background: var(--black); color: var(--white); white-space: nowrap; pointer-events: none; }
 .tl-vrow.is-off i { opacity: .35; background-image: repeating-linear-gradient(-45deg, transparent 0 3px, rgba(0,0,0,.6) 3px 5px) !important; }
 .tl-vrow.is-off b { text-decoration: line-through; color: #aaa; }
-#edFriendList { display: flex; flex-wrap: wrap; gap: 8px 22px; }
+.tl-vrow.is-quiet i { opacity: .55; }
+#edFriendList { display: flex; flex-wrap: wrap; gap: 8px 22px; align-items: center; }
 #edFriendList label i { display: inline-block; width: 10px; height: 10px; margin-right: 2px; }
 .tl-ruler { position: relative; height: 15px; flex: none; margin: 0 0 2px; }
 .tl-ruler span { position: absolute; top: 0; height: 6px; border-left: 2px solid var(--black); }

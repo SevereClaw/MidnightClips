@@ -393,11 +393,20 @@ class App:
             self.push("clip_meta", {"path": path})
 
     def gate_for(self, path):
-        """Моменты, когда звук Discord в клипе молчит (выключенные друзья): {номер дорожки Discord: [(с, по)]}."""
+        """Громкость звука Discord по фразам друзей: выключенный друг — тишина, у остальных своя громкость.
+        {номер дорожки Discord: [(с, по, громкость)]} — фразы всех друзей (где говорят двое, звучит тише из двух)."""
         mark = self.library.marks_of(path)
         off = set(mark.get("voices_off") or [])
-        spans = [(v["s"], v["e"]) for v in mark.get("voices") or [] if v.get("name") in off]
-        if not spans or not self.ffmpeg:
+        vols = mark.get("voices_vol") or {}
+
+        def level(name):
+            try:
+                return 0.0 if name in off else max(0.0, min(2.0, float(vols.get(name, 1))))
+            except (TypeError, ValueError):
+                return 1.0
+        voices = mark.get("voices") or []
+        spans = [(v["s"], v["e"], level(v.get("name"))) for v in voices]
+        if not any(abs(sp[2] - 1) >= 0.001 for sp in spans) or not self.ffmpeg:
             return None
         names = [n.lower() for n in clip_tools.audio_tracks(self.ffmpeg, path)]
         if "discord" not in names[1:]:
@@ -1093,6 +1102,9 @@ class App:
             self._overlay_jobs.discard(payload.get("id"))
             self.toast.show(("Discord" if payload.get("ok") else "Не отправилось") + ": " + payload.get("name", "")[:40],
                             payload.get("text", ""))
+        if kind == "job_done" and payload.get("ok") and payload.get("action") == "gif" and payload.get("path"):
+            if winutil.copy_file_to_clipboard(payload["path"]):   # сразу вставить в чат через Ctrl+V
+                payload["text"] += " и скопирован — вставьте в чат (Ctrl+V)"
         if kind == "job_done" and payload.get("ok") and payload.get("action") == "link" and payload.get("link"):
             if not winutil.copy_text_to_clipboard(payload["link"]):
                 payload["text"] = "Ссылка готова — скопируйте её кнопкой ниже"
@@ -1328,7 +1340,8 @@ class Api:
 
     def clip_action(self, path, action, start=None, end=None, tracks=None, segments=None, channel=None, crop=None):
         """action: trim — сохранить обрезку, compress — сжать под лимит, send — отправить в Discord,
-        vertical — вертикальное видео 9:16 (crop — где полоса: 0 слева … 1 справа).
+        vertical — вертикальное видео 9:16 (crop — где полоса: 0 слева … 1 справа), gif — GIF из отрезка,
+        link — загрузить в своё хранилище и скопировать ссылку.
         segments — оставленные куски [[начало, конец], ...]; если их несколько, они склеиваются.
         channel — ссылка вебхука канала (из настроек). Возвращает номер работы в очереди или 0."""
         if not (self._app.library.inside(path) and os.path.isfile(path)):
@@ -1496,6 +1509,10 @@ class Api:
     def set_voices_off(self, path, names):
         """Выключить в клипе друзей из Discord (их фразы приглушаются)."""
         return self._app.library.set_voices_off(path, names)
+
+    def set_voices_vol(self, path, levels):
+        """Громкость друзей из Discord в клипе: {имя: 0..2} (их фразы тише или громче)."""
+        return self._app.library.set_voices_vol(path, levels)
 
     def set_markers(self, path, seconds):
         """Отметки в клипе — из окна клипа (поставить, убрать)."""

@@ -13,7 +13,7 @@ NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
 MARKS_FILE = ".midnightclips.json"   # избранное и теги, лежит в папке клипов
 # что ещё хранится о клипе: отметки, фразы друзей, игра на экране («game») или рабочий стол («desk»), кто был в Discord
-EXTRA_MARKS = ("markers", "voices", "voices_off", "game", "desk", "people")
+EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "people")
 
 
 class Library:
@@ -117,6 +117,19 @@ class Library:
     def set_voices_off(self, path, names):
         """Друзья, которых в этом клипе не должно быть слышно (Discord приглушается в их фразы)."""
         return self._set_mark(path, voices_off=sorted({str(n)[:40] for n in names or [] if str(n).strip()}))
+
+    def set_voices_vol(self, path, levels):
+        """Своя громкость друзей из Discord в этом клипе: {имя: 0..2}; 100% не хранится."""
+        clean = {}
+        for name, v in list((levels or {}).items())[:50]:
+            name = str(name).strip()[:40]
+            try:
+                v = round(max(0.0, min(2.0, float(v))), 2)
+            except (TypeError, ValueError):
+                continue
+            if name and abs(v - 1) >= 0.001:
+                clean[name] = v
+        return self._set_mark(path, voices_vol=clean)
 
     def set_activity(self, path, summary):
         """Что было на экране: {"game": имя} или {"desk": True} (см. activity.Activity.summary)."""
@@ -228,6 +241,7 @@ class Library:
                     "markers": list(mark.get("markers") or []),
                     "voices": list(mark.get("voices") or []),
                     "voices_off": list(mark.get("voices_off") or []),
+                    "voices_vol": dict(mark.get("voices_vol") or {}),
                     "shown_game": mark.get("game") or "",     # игра, которая была на экране
                     "desk": bool(mark.get("desk")),           # часто был рабочий стол или Discord
                     "people": list(mark.get("people") or []), # кто был со мной в Discord

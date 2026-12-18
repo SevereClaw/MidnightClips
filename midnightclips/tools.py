@@ -181,17 +181,50 @@ def audio_tracks(ffmpeg, path):
     return [name or "Дорожка %d" % (i + 1) for i, name in enumerate(names)]
 
 
-def gate_filter(spans, offset=0.0, pad=0.12):
-    """Фильтр ffmpeg, глушащий звук в моменты spans [(начало, конец)] — секунды от начала клипа.
-    offset — с какой секунды клипа начинается обрезка (время в фильтре идёт от неё). Пусто — глушить нечего."""
-    merged = []
-    for a, b in sorted((float(a) - pad, float(b) + pad) for a, b in spans or []):
-        if merged and a <= merged[-1][1] + 0.3:   # фразы почти подряд — одним куском, выражение короче
-            merged[-1][1] = max(merged[-1][1], b)
+def voice_levels(spans, pad=0.12, gap=0.3):
+    """Громкость звука Discord по времени: spans — фразы друзей [(начало, конец)] (такой друг выключен)
+    или [(начало, конец, громкость)]. Discord отдаёт всех одним потоком, поэтому там, где говорят двое,
+    звучит громкость тише из двух. Возвращает [(начало, конец, громкость)] только там, где она не 100%;
+    короткие промежутки (меньше gap) между кусками одной громкости заполняются — выражение короче."""
+    items = []
+    for sp in spans or []:
+        try:
+            a, b = float(sp[0]) - pad, float(sp[1]) + pad
+            v = max(0.0, min(2.0, float(sp[2]))) if len(sp) > 2 else 0.0
+        except (TypeError, ValueError, IndexError):
+            continue
+        if b > a:
+            items.append((a, b, round(v, 3)))
+    if not items:
+        return []
+    cuts = sorted({x for a, b, _v in items for x in (a, b)})
+    out = []
+    for a, b in zip(cuts, cuts[1:]):
+        active = [v for x, y, v in items if x < b and a < y]
+        if not active:
+            continue
+        v = min(active)
+        if abs(v - 1) < 0.001:
+            continue
+        if out and out[-1][2] == v and a - out[-1][1] < gap:
+            out[-1][1] = b
         else:
-            merged.append([a, b])
-    parts = ["between(t,%.3f,%.3f)" % (max(0.0, a - offset), b - offset) for a, b in merged if b - offset > 0]
-    return "volume=0:enable='%s'" % "+".join(parts[:400]) if parts else ""
+            out.append([a, b, v])
+    return [tuple(x) for x in out]
+
+
+def gate_filter(spans, offset=0.0, pad=0.12):
+    """Фильтр ffmpeg с громкостью Discord по фразам друзей (см. voice_levels): выключенный друг — тишина,
+    у остальных — своя громкость. offset — с какой секунды клипа начинается обрезка (время в фильтре идёт
+    от неё). Пусто — менять нечего."""
+    by_vol, count = {}, 0
+    for a, b, v in voice_levels(spans, pad):
+        if b - offset <= 0 or count >= 400:
+            continue
+        by_vol.setdefault(v, []).append("between(t,%.3f,%.3f)" % (max(0.0, a - offset), b - offset))
+        count += 1
+    return ",".join("volume=%s:enable='%s'" % (("%.3f" % v).rstrip("0").rstrip(".") or "0", "+".join(parts))
+                    for v, parts in sorted(by_vol.items()))
 
 
 CLEAN_VOICE = "Голос без эффекта"   # дорожка-запаска: голос до Steal Your Voice, в «Всё вместе» не входит
@@ -241,7 +274,8 @@ def vol_filter(v):
 
 def audio_choice(tracks, total, gate=None, offset=0.0, extra=()):
     """Какой звук положить в готовый файл. tracks — номера выбранных отдельных дорожек (1..total-1) или None.
-    gate — {номер дорожки: [(начало, конец)]}: в эти моменты дорожка молчит (друг из Discord выключен).
+    gate — {номер дорожки: [(начало, конец[, громкость])]}: фразы друзей из Discord — выключенный молчит,
+    у остальных своя громкость (см. voice_levels).
     extra — дорожки, которых нет в общей (чистый голос): «выбрано всё» — это всё, кроме них.
     Возвращает (доп. параметры ffmpeg перед выходным файлом, копируется ли звук без перекодирования)."""
     full = [t for t in range(1, total) if t not in extra]
@@ -490,7 +524,7 @@ class ClipTools:
         segments — несколько оставленных кусков [[начало, конец], ...]: они склеиваются по порядку.
         channel — ссылка вебхука канала для отправки (None — последний выбранный или первый).
         Возвращает номер работы (она встаёт в очередь) или 0."""
-        if action not in ("trim", "compress", "send", "vertical", "link"):
+        if action not in ("trim", "compress", "send", "vertical", "link", "gif"):
             return 0
         name = os.path.splitext(os.path.basename(path))[0]
         url = label = ""
@@ -748,6 +782,12 @@ class ClipTools:
                 out = unique(base + " (вертикально).mp4")
                 self._vertical(path, out, s, e, crop)
                 self._done(action, "Вертикальное видео сохранено", out)
+            elif action == "gif":
+                out = unique(base + " (GIF).gif")
+                temps.append(out)
+                self._gif(path, out, s, e, limit_bytes)
+                temps.remove(out)
+                self._done(action, "GIF сохранён: %.1f МБ" % (os.path.getsize(out) / 1048576), out)
             elif action == "compress":
                 out = unique("%s (%d МБ).mp4" % (base, limit))
                 temps.append(out)
@@ -972,6 +1012,35 @@ class ClipTools:
                      duration=duration, label="Готовлю видео для ссылки…")
         if not os.path.isfile(out) or os.path.getsize(out) == 0:
             raise Fail("Не получилось подготовить видео для ссылки.")
+
+    GIF_MAX_SECONDS = 30
+    GIF_STEPS = ((480, 15), (400, 12), (320, 10), (240, 10), (200, 8))   # ширина и кадры: от лучшего к самому лёгкому
+
+    def _gif(self, src, out, s, e, limit_bytes):
+        """GIF из отрезка — для чатов, где видео не играет. Своя палитра на клип (цвета не «грязные»),
+        и он уменьшается, пока не уложится в предел Discord."""
+        length = e - s
+        if length > self.GIF_MAX_SECONDS:
+            raise Fail("GIF — для коротких моментов: выберите отрезок до %d секунд (сейчас %s)." % (
+                self.GIF_MAX_SECONDS, clock(length)))
+        part = out + ".part.gif"
+        try:
+            for k, (width, fps) in enumerate(self.GIF_STEPS):
+                vf = ("fps=%d,scale='min(%d,iw)':-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];"
+                      "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" % (fps, width))
+                self._ffmpeg(["-ss", "%.3f" % s, "-i", src, "-t", "%.3f" % length, "-an", "-filter_complex", vf,
+                              "-loop", "0", part], duration=length, label="Делаю GIF…" if k == 0 else "Делаю GIF поменьше…")
+                if not os.path.isfile(part) or os.path.getsize(part) == 0:
+                    raise Fail("GIF не получился.")
+                if os.path.getsize(part) <= limit_bytes:
+                    os.replace(part, out)
+                    return
+            raise Fail("GIF не укладывается в %d МБ — выберите отрезок покороче." % (limit_bytes // 1048576))
+        finally:
+            try:
+                os.remove(part)
+            except OSError:
+                pass
 
     def _fresh(self, ready, src, limit_bytes):
         """Готовый сжатый клип годится для отправки: не старее исходника, в пределах лимита, H.264

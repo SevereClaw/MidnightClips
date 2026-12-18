@@ -82,6 +82,10 @@ jobs:
         run: python tests/test_cloud.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить GIF и громкость друзей из Discord
+        run: python tests/test_gif_voices.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить окна поверх экрана
         run: python tests/test_overlay_win.py
         env:

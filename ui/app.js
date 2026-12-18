@@ -22,7 +22,7 @@ const demo = {
     favorite: i === 0 || i === 3, markers: i === 0 ? [5.5, 18.2, 33] : [],
     voices: i === 0 ? [{ name: "Вася", s: 2, e: 4.5 }, { name: "Петя", s: 6, e: 9 }, { name: "Вася", s: 12, e: 13.2 }, { name: "Петя", s: 12.8, e: 16 }, { name: "Вася", s: 24, e: 29 }] : [],
     shown_game: ["P3R", "", "", "", "", ""][i], desk: i === 2 || i === 5, people: i === 2 ? ["Вася", "Петя", "Лёша"] : [],
-    voices_off: i === 0 ? ["Вася"] : [], tags: [["босс"], [], [], ["эйс", "смешное"], ["эйс"], []][i] })),
+    voices_off: i === 0 ? ["Вася"] : [], voices_vol: i === 0 ? { "Петя": 0.4 } : {}, tags: [["босс"], [], [], ["эйс", "смешное"], ["эйс"], []][i] })),
 };
 const demoApi = {
   get_state: async () => ({ state: "on", message: "", encoder: "NVIDIA NVENC", capture: "Desktop Duplication", audio_note: "", window_active: true, buffer_in_memory: true, buffer_mb: 99, fps_real: 59.8, fps_target: 60, slow: false, fallback: false, recording: !!demo.rec, hotkeys: { clip: true, record: true }, version: "демо", update: { status: "ready", latest: "0.1.7", current: "0.1.5", message: "" } }),
@@ -76,6 +76,7 @@ const demoApi = {
   media_url: async () => window.DEMO_VIDEO || "",
   clip_tracks: async () => ["Всё вместе", "Микрофон", "Голос без эффекта", "Игра", "Discord", "Остальное"],
   set_voices_off: async () => true,
+  set_voices_vol: async () => true,
   clip_track_urls: async () => window.DEMO_TRACKS || [],
   set_fullscreen: async (on) => on,
   clip_action: async (p, action, a, b, t, parts, channel) => demoJob(p, action, channel),
@@ -715,9 +716,13 @@ function drawTrim() {
   const picked = pickedTracks() !== null || friendsOff();
   $("edTrim").disabled = (whole && !picked) || edBusy;
   $("edTrim").textContent = segs.length > 1 ? "Сохранить склейку из " + segs.length + " " + plural(segs.length, "куска", "кусков", "кусков")
-    : whole && pickedTracks() === null && friendsOff() ? "Сохранить без выключенных друзей"
+    : whole && pickedTracks() === null && friendsOff() ? (friendsMuted() ? "Сохранить без выключенных друзей" : "Сохранить с громкостью друзей")
     : whole && picked ? "Сохранить с этими дорожками" : "Сохранить обрезку";
   $("edCompress").textContent = (segs.length > 1 ? "Склеить и сжать до " : "Сжать до ") + settings.discord_limit_mb + " МБ";
+  const gifLong = keptLength() > 30;   // GIF — только для коротких моментов
+  $("edGif").disabled = edBusy || gifLong;
+  $("edGif").title = gifLong ? "GIF — до 30 секунд: выберите отрезок покороче ползунками под видео (сейчас " + fmtTime(keptLength()) + ")"
+    : "GIF из " + (whole ? "клипа" : "выбранного отрезка") + " — для чатов, где видео не играет. Сразу копируется: вставьте через Ctrl+V";
   $("cutDelete").disabled = segs.length < 2;
   $("cutUndo").disabled = !segUndo.length;
   $("trimReset").hidden = whole;
@@ -834,9 +839,12 @@ function playerLoop() {   // пока идёт воспроизведение, �
       }
     }
     playLast = video.currentTime;
-    if (edSplit && edDiscord >= 0 && edAudio[edDiscord]) {   // выключенный друг говорит — Discord молчит
-      const mute = edMuted || !edTracks[edDiscord].checked || voiceMuteAt(video.currentTime);
-      if (edAudio[edDiscord].muted !== mute) edAudio[edDiscord].muted = mute;
+    if (edSplit && edDiscord >= 0 && edAudio[edDiscord]) {   // друг говорит — Discord звучит с его громкостью
+      const a = edAudio[edDiscord], level = voiceLevelAt(video.currentTime);
+      const mute = edMuted || !edTracks[edDiscord].checked || level === 0;
+      if (a.muted !== mute) a.muted = mute;
+      const want = Math.min(1, edVol * trackVol(edTracks[edDiscord]) * level);
+      if (Math.abs(a.volume - want) > 0.001) a.volume = want;
     }
     requestAnimationFrame(playerLoop);
   }
@@ -993,10 +1001,20 @@ let edDiscord = -1;   // какая из отдельных дорожек — D
 const VOICE_COLORS = ["#3EC6FF", "#FF5DA2", "#7CFF6B", "#B48CFF", "#FF9F1C", "#00E0C6", "#FFFFFF", "#FF4D4D"];
 function edVoices() { return (edClip && edClip.voices) || []; }
 function edPeople() { const seen = []; edVoices().forEach((v) => { if (!seen.includes(v.name)) seen.push(v.name); }); return seen; }
-function friendsOff() { return edDiscord >= 0 && ((edClip && edClip.voices_off) || []).some((n) => edPeople().includes(n)); }
-function voiceMuteAt(t) {
-  const off = (edClip && edClip.voices_off) || [];
-  return edVoices().some((v) => off.includes(v.name) && t >= v.s - 0.12 && t <= v.e + 0.12);
+// Громкость друга в клипе: 0 — выключен, 1 — как есть (Discord отдаёт всех одним потоком — по его фразам)
+function friendLevel(name) {
+  if (((edClip && edClip.voices_off) || []).includes(name)) return 0;
+  const v = ((edClip && edClip.voices_vol) || {})[name];
+  return typeof v === "number" ? Math.max(0, Math.min(1, v)) : 1;
+}
+function friendsOff() { return edDiscord >= 0 && edPeople().some((n) => friendLevel(n) < 1); }
+function friendsMuted() { return edDiscord >= 0 && edPeople().some((n) => friendLevel(n) === 0); }
+function voiceLevelAt(t) {   // где говорят двое — тише из двух, как и в сохранённом клипе
+  let level = 1, any = false;
+  edVoices().forEach((v) => {
+    if (t >= v.s - 0.12 && t <= v.e + 0.12) { any = true; level = Math.min(level, friendLevel(v.name)); }
+  });
+  return any ? level : 1;
 }
 function renderFriends() {
   const people = edPeople(), off = (edClip && edClip.voices_off) || [];
@@ -1009,7 +1027,7 @@ function renderFriends() {
   people.forEach((name, k) => {
     const color = VOICE_COLORS[k % VOICE_COLORS.length];
     const row = document.createElement("div");
-    row.className = "tl-vrow" + (off.includes(name) ? " is-off" : "");
+    row.className = "tl-vrow" + (friendLevel(name) === 0 ? " is-off" : friendLevel(name) < 1 ? " is-quiet" : "");
     const label = document.createElement("b"); label.textContent = name;
     row.appendChild(label);
     edVoices().filter((v) => v.name === name).forEach((v) => {
@@ -1038,16 +1056,51 @@ function renderFriends() {
     };
     const dot = document.createElement("i"); dot.style.background = color;
     item.append(box, dot, document.createTextNode(name));
-    list.appendChild(item);
+    // своя громкость друга: 0–100% (там, где он говорит, Discord звучит тише)
+    const vol = document.createElement("input");
+    vol.type = "range"; vol.className = "tvol"; vol.min = "0"; vol.max = "1"; vol.step = "0.05"; vol.tabIndex = -1;
+    vol.value = String(off.includes(name) ? 0 : friendLevel(name));
+    vol.disabled = edDiscord < 0;
+    vol.setAttribute("aria-label", "Громкость: " + name);
+    const pct = document.createElement("em");
+    pct.className = "tvol-pct";
+    const showVol = () => {
+      const v = Math.round(parseFloat(vol.value) * 100);
+      pct.textContent = v === 100 || !box.checked ? "" : v + "%";
+      vol.title = name + " в клипе: " + v + "% (двойное нажатие — 100%)";
+    };
+    showVol();
+    const saveVol = (v) => {
+      const levels = { ...(edClip.voices_vol || {}) };
+      if (v >= 0.999 || v <= 0) delete levels[name]; else levels[name] = Math.round(v * 100) / 100;
+      edClip.voices_vol = levels;
+      api.set_voices_vol(edClip.path, levels);
+      const wasOff = (edClip.voices_off || []).includes(name);
+      if ((v <= 0) !== wasOff) {   // ползунок в ноль — друг выключен (снята галочка), поднят — снова слышен
+        const now = new Set((edClip.voices_off || []).filter((n) => n !== name));
+        if (v <= 0) now.add(name);
+        edClip.voices_off = [...now];
+        api.set_voices_off(edClip.path, edClip.voices_off);
+      }
+      renderFriends(); drawTrim(); applyTracks(); $("edStage").focus();
+      osd(name + " — " + (v === 0 ? "приглушён в Discord" : Math.round(v * 100) + "%"));
+    };
+    vol.oninput = showVol;
+    vol.onchange = () => saveVol(parseFloat(vol.value));
+    vol.ondblclick = () => { vol.value = "1"; saveVol(1); };
+    const wrap = document.createElement("span");
+    wrap.className = "track-item";
+    wrap.append(item, vol, pct);
+    list.appendChild(wrap);
   });
   // где выключенный друг говорил одновременно с другим, приглушится и тот: звук Discord — общий на всех
-  const offSpans = edVoices().filter((v) => off.includes(v.name));
-  const overlap = edVoices().some((v) => !off.includes(v.name) && offSpans.some((o) => v.s < o.e && o.s < v.e));
+  const offSpans = edVoices().filter((v) => friendLevel(v.name) < 1);
+  const overlap = edVoices().some((v) => offSpans.some((o) => o !== v && o.name !== v.name && friendLevel(o.name) < friendLevel(v.name) && v.s < o.e && o.s < v.e));
   const note = $("edFriendNote");
   note.hidden = edDiscord >= 0 && !overlap;
   note.textContent = edDiscord < 0
     ? "Выключать друзей можно, когда у клипа есть отдельная дорожка Discord: Настройки → Звук → «Отдельные дорожки» и Discord в списке программ (для новых клипов)"
-    : "Discord отдаёт звук всех друзей одним потоком: где выключенный друг говорил одновременно с другими, приглушатся и они";
+    : "Discord отдаёт звук всех друзей одним потоком: где двое говорили одновременно, этот кусок звучит с громкостью тише из двух";
 }
 // Номера оставленных дорожек; null — все на месте (звук как есть).
 const CLEAN_VOICE = "Голос без эффекта";
@@ -1331,6 +1384,7 @@ function setEditorBusy(busy) {
   edBusy = busy;
   $("edCompress").disabled = busy;
   $("edVertical").disabled = busy;
+  $("edGif").disabled = busy;
   drawTrim();
 }
 let edJobId = 0;
@@ -1388,6 +1442,7 @@ function finishJob(result) {
   if (result.path || result.ok) loadClips();
 }
 $("edTrim").onclick = () => runAction("trim");
+$("edGif").onclick = () => runAction("gif");
 
 // ---------------------------------------------------------------- вертикальное видео 9:16
 // Первое нажатие показывает рамку на видео (её можно двигать), второе — сохраняет.
