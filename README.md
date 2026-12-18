@@ -70,13 +70,28 @@
 
 | Файл | Что делает |
 | --- | --- |
-| `main.py` | окно, трей, связь интерфейса с программой |
+| `main.py` | окно, трей, меню поверх игры, связь интерфейса с программой |
 | `engine/mccap.cpp` | движок захвата экрана |
 | `midnightclips/recorder.py` | буфер повтора и запись (движок + ffmpeg) |
 | `midnightclips/audio.py` | звук компьютера (WASAPI loopback) |
 | `midnightclips/hotkeys.py` | глобальные горячие клавиши |
-| `midnightclips/library.py` | галерея: список, превью, переименование |
-| `ui/` | интерфейс (HTML/CSS/JS) |
-| `tests/test_pipeline.py` | проверка склейки клипов на тестовой картинке |
+| `midnightclips/library.py` | галерея: список, превью, длительность |
+| `midnightclips/activity.py` | что было на экране за клип — подпись на превью |
+| `midnightclips/games.py` | настоящие названия игр (`gmod_win64` → Garry's Mod) |
+| `midnightclips/tools.py` | обрезка, сжатие под Discord, отправка по вебхуку |
+| `midnightclips/discord_bot.py` | бот Discord: серверы, каналы, вебхуки |
+| `midnightclips/media.py` | локальный сервер, отдающий клипы встроенному плееру |
+| `midnightclips/storage.py` | папка клипов, другой диск, перенос клипов |
+| `midnightclips/presets.py` | готовые и свои наборы настроек |
+| `midnightclips/config.py` | настройки (`%APPDATA%\MidnightClips\settings.json`) |
+| `midnightclips/sounds.py` | сигналы программы: свои файлы и громкость |
+| `midnightclips/syv.py` | связь со Steal Your Voice |
+| `midnightclips/toast.py` | уведомления и точка «идёт запись» поверх экрана |
+| `midnightclips/updater.py` | автообновление из Releases |
+| `midnightclips/winutil.py` | мелкие обращения к Windows |
+| `ui/index.html`, `app.js`, `style.css` | интерфейс главного окна |
+| `ui/player.html` | окно просмотра поверх игры |
+| `tools/` | подготовка FFmpeg для сборки, значок и звуки |
+| `tests/` | проверки записи, звука, движка, обрезки, Discord, обновлений и др. |
 
 Оформление можно править, открыв `ui/index.html` прямо в браузере — включится демо-режим.
