@@ -72,6 +72,12 @@ def main():
     print("дорожки клипа:", names)
     assert names == ["Всё вместе", "Микрофон", "Игра"], names
 
+    # ---- названия игр: gmod_win64 показывается и называется как Garry's Mod
+    from midnightclips.games import nice_clip_name, nice_game
+    assert nice_game("gmod_win64") == nice_game("GMOD") == "Garry's Mod" and nice_game("P3R") == "P3R"
+    assert nice_clip_name("gmod_win64 2026-12-17 08-11-46 (1)") == "Garry's Mod 2026-12-17 08-11-46 (1)"
+    assert nice_clip_name("P3R 2026-12-17 08-11-46") == "P3R 2026-12-17 08-11-46"
+
     # ---- звуковая волна для шкалы: у клипа со звуком она есть и кэшируется
     wave = tools.wave_peaks(FFMPEG, multi, os.path.join(tmp, "waves"), count=200)
     assert wave and len(wave["peaks"]) == 200 and max(wave["peaks"]) > 0.5, wave

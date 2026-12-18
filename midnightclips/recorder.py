@@ -21,6 +21,7 @@ from datetime import datetime
 
 from . import audio as audio_mod
 from .tools import CLEAN_VOICE
+from .games import nice_game
 
 SEGMENT = 2  # секунд в одном кусочке
 MEMORY_LIMIT_MB = 768   # буфер больше этого в режиме «авто» держим на диске
@@ -1524,7 +1525,7 @@ class Recorder:
 
     def _output_path(self, title, kind):
         folder = self.cfg.clips_dir()
-        game = safe_name(title) if title else ""
+        game = safe_name(nice_game(title)) if title else ""   # gmod_win64 → Garry's Mod
         if game and self.cfg["folder_per_game"]:
             folder = os.path.join(folder, game)
         os.makedirs(folder, exist_ok=True)

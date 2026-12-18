@@ -294,9 +294,21 @@ window.onBackendEvent = (kind, data) => {
 // Подпись в углу превью: название игры, которая была на экране, — или «запись» и кто сидел со мной в Discord,
 // если на экране часто был рабочий стол или Discord. У старых клипов, где это не запомнено, — по папке игры.
 const DESK_FOLDERS = ["рабочий стол", "discord"];
+// имя программы → название игры (так же, как midnightclips/games.py): gmod_win64 → Garry's Mod
+const GAME_NAMES = [[/gmod/i, "Garry's Mod"]];
+function niceGame(name) {
+  const text = String(name || "");
+  const hit = GAME_NAMES.find(([re]) => re.test(text));
+  return hit ? hit[1] : text;
+}
+function niceName(name) {   // для показа: файл не переименовывается
+  let text = String(name || "");
+  GAME_NAMES.forEach(([re, nice]) => { text = text.replace(new RegExp("\\S*(?:" + re.source + ")\\S*", "gi"), () => nice); });
+  return text;
+}
 function clipLabel(clip) {
   const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? clip.game : "";
-  const game = clip.desk ? "" : clip.shown_game || folder;
+  const game = niceGame(clip.desk ? "" : clip.shown_game || folder);
   const el = document.createElement("span");
   el.className = "badge badge-rec";
   if (game) {
@@ -336,7 +348,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
 }, { rootMargin: "200px" });
 
 function renderChips() {
-  const games = [...new Set(clips.map((c) => c.game).filter(Boolean))];
+  const games = [...new Set(clips.map((c) => niceGame(c.game)).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
   const tags = [...new Set(clips.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "ru"));
   const hasFav = clips.some((c) => c.favorite);
   const box = $("chips");
@@ -363,9 +375,9 @@ function renderClips() {
   const query = $("search").value.trim().toLowerCase();
   const grid = $("grid");
   grid.innerHTML = "";
-  const shown = clips.filter((c) => (!gameFilter || c.game === gameFilter)
+  const shown = clips.filter((c) => (!gameFilter || niceGame(c.game) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
-    && (!query || c.name.toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
+    && (!query || c.name.toLowerCase().includes(query) || niceName(c.name).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
   $("empty").hidden = clips.length > 0;
   shownClips = shown;
   shown.forEach((clip) => {
@@ -425,7 +437,8 @@ function renderClips() {
 
     const name = document.createElement("div");
     name.className = "card-name";
-    name.textContent = name.title = clip.name;
+    name.textContent = niceName(clip.name);
+    name.title = clip.name;
     const meta = document.createElement("div");
     meta.className = "card-meta";
     meta.textContent = fmtDate(clip.mtime) + ", " + fmtSize(clip.size);
@@ -1091,12 +1104,14 @@ function stepClip(direction) {
   if (clip) openEditor(clip);
 }
 // имя, которое программа дала сама («gmod_win64 2026-12-17 08-11-46»): в заголовке вместо него — игра
-const AUTO_NAME = /\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d$/;
+const AUTO_NAME = /\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d(?: \(\d+\))?$/;
 function editorTitle(clip) {
   const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? clip.game : "";
-  const game = clip.desk ? "" : clip.shown_game || folder;
-  if (!AUTO_NAME.test(clip.name)) return clip.name;
-  return game || (clip.recording ? "Запись" : "Клип");
+  const game = niceGame(clip.desk ? "" : clip.shown_game || folder);
+  if (!AUTO_NAME.test(clip.name)) return niceName(clip.name);
+  // имя без даты: «gmod_win64 2026-12-17 08-11-46» → «Garry's Mod»; у «Клип …» и «Запись …» — само слово
+  const stem = niceName(clip.name.replace(AUTO_NAME, "").replace(/\s*запись$/i, "").trim());
+  return game || stem || (clip.recording ? "Запись" : "Клип");
 }
 
 // ---------------------------------------------------------------- звуковая волна на шкале
@@ -1330,7 +1345,7 @@ async function runAction(action) {
     const ch = chans.find((c) => c.url === $("edChannel").value) || chans[0];
     const id = await api.clip_action(edClip.path, "send", a, b, pickedTracks(), parts, ch.url);
     if (!id) { flash("Не получилось поставить клип в очередь", true); return; }
-    sendUpsert({ id, name: edClip.name, channel: ch.name, stage: "Готовлю…", percent: null });
+    sendUpsert({ id, name: niceName(edClip.name), channel: ch.name, stage: "Готовлю…", percent: null });
     settings.discord_channel = ch.url;
     osd("В очередь → " + ch.name);
     return;
@@ -1547,7 +1562,7 @@ async function sendWhole(paths, anchor) {
   const jobs = (await api.send_clips(paths, ch.url)) || [];
   jobs.forEach((j) => {
     const clip = clips.find((c) => c.path === j.path);
-    sendUpsert({ id: j.id, name: clip ? clip.name : j.path, channel: ch.name, stage: "В очереди…", percent: null });
+    sendUpsert({ id: j.id, name: clip ? niceName(clip.name) : j.path, channel: ch.name, stage: "В очереди…", percent: null });
   });
   if (!jobs.length) { flash("Не получилось поставить в очередь", true); return false; }
   settings.discord_channel = ch.url;

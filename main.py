@@ -19,6 +19,7 @@ from midnightclips import activity, storage
 from midnightclips import syv
 from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
+from midnightclips.games import nice_clip_name, nice_game
 from midnightclips.tools import ClipTools
 from midnightclips.updater import Updater
 
@@ -221,7 +222,7 @@ class App:
             found = winutil.detect_game(include, exclude)
             exe = found[0] if found else ""
         stem = os.path.splitext(exe)[0]
-        return self._exe_names.get(stem, stem)
+        return nice_game(self._exe_names.get(stem, stem)) if stem else ""
 
     def syv_mic_loop(self):
         """Какое устройство у Steal Your Voice микрофон: с него пишется дорожка «Голос без эффекта».
@@ -485,7 +486,7 @@ class App:
         ago = max(0, int(time.time() - clip["mtime"]))
         when = "только что" if ago < 60 else "%d мин назад" % (ago // 60) if ago < 3600 else \
             "%d ч назад" % (ago // 3600) if ago < 86400 else time.strftime("%d.%m.%Y, %H:%M", time.localtime(clip["mtime"]))
-        return {"url": self.media.url(path), "path": path, "name": clip["name"], "when": when,
+        return {"url": self.media.url(path), "path": path, "name": nice_clip_name(clip["name"]), "when": when,
                 "size_mb": round(clip["size"] / 1048576), "favorite": bool(clip.get("favorite")),
                 "index": idx, "total": len(clips), "markers": clip.get("markers") or [],
                 "channels": [ch["name"] for ch in clip_tools.channels(self.cfg)],
@@ -509,6 +510,7 @@ class App:
         win = getattr(self, "player_window", None)
         if win is None:
             try:
+                import webview   # как и в остальной программе: подключается там, где нужен
                 win = self.player_window = webview.create_window(
                     PLAYER_TITLE, os.path.join(self.res, "ui", "player.html"), js_api=PlayerApi(self),
                     width=1280, height=720, frameless=True, easy_drag=False, on_top=True, focus=True,
@@ -727,7 +729,7 @@ class App:
         snap = rec.snapshot()
         chips = []
         if snap.get("window_name") and cfg["capture_target"] in ("game", "window"):
-            chips.append({"text": snap["window_name"], "accent": True})
+            chips.append({"text": nice_game(os.path.splitext(snap["window_name"])[0]), "accent": True})
         if ready:
             if snap.get("encoder"):
                 chips.append({"text": str(snap["encoder"])})
@@ -744,7 +746,7 @@ class App:
             ago = max(0, int(time.time() - last["mtime"]))
             when = "только что" if ago < 60 else "%d мин назад" % (ago // 60) if ago < 3600 else \
                 "%d ч назад" % (ago // 3600) if ago < 86400 else "%d дн назад" % (ago // 86400)
-            last_text = "%s  ·  %s  ·  %.0f МБ" % (last["name"][:48], when, last["size"] / 1048576)
+            last_text = "%s  ·  %s  ·  %.0f МБ" % (nice_clip_name(last["name"])[:48], when, last["size"] / 1048576)
         hint = "Цифры 1–9, стрелки с Enter или мышь — выбрать.   %s или Esc — закрыть" % (cfg["hotkey_overlay"] or "Esc")
         rows = []
         sounds = self.overlay_sounds()
@@ -833,7 +835,7 @@ class App:
             jpg = self.library.thumb_file(clip["path"])
             if not jpg:
                 missing.append(clip["path"])
-            tiles.append({"id": "gal:" + clip["path"], "title": clip["name"][:60], "image": jpg or "",
+            tiles.append({"id": "gal:" + clip["path"], "title": nice_clip_name(clip["name"])[:60], "image": jpg or "",
                           "sub": "  ·  ".join(x for x in (when, length, "%.0f МБ" % (clip["size"] / 1048576)) if x),
                           "active": clip["path"] == self.overlay_sel, "key": "★" if clip.get("favorite") else ""})
         if missing and not getattr(self, "_thumbs_busy", False):   # превью делаются в фоне, меню не ждёт
@@ -857,7 +859,7 @@ class App:
                 items.append({"id": "gact:send:%d" % i, "name": "В Discord → " + ch["name"][:24]})
             items.append({"id": "gact:fav", "name": "★ Убрать из избранного" if sel.get("favorite") else "★ В избранное"})
             items.append({"id": "gact:open", "name": "Открыть в программе"})
-            rows.append({"label": "ВЫБРАН: " + sel["name"][:28].upper(), "items": items})
+            rows.append({"label": "ВЫБРАН: " + nice_clip_name(sel["name"])[:28].upper(), "items": items})
         rows.append({"label": "СТРАНИЦА %d ИЗ %d" % (self.overlay_gpage + 1, pages),
                      "items": [{"id": "gal:prev", "name": "◀  Новее"}, {"id": "gal:next", "name": "Старее  ▶"},
                                {"id": "page:main", "name": "← Назад   Esc"}]})
@@ -888,7 +890,7 @@ class App:
         path = getattr(self, "overlay_sel", None)
         if not path or not os.path.isfile(path):
             return False
-        name = os.path.splitext(os.path.basename(path))[0]
+        name = nice_clip_name(os.path.splitext(os.path.basename(path))[0])
         if what == "copy":
             if winutil.copy_file_to_clipboard(path):
                 self.toast.show("Клип скопирован", "Вставьте в Discord: Ctrl+V")
