@@ -723,3 +723,24 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
   font-family: var(--display); font-style: italic; font-size: 14px; padding: 1px 10px; pointer-events: none; }
 #edVertical.is-armed { background: var(--orange); }
 .mini-x { min-width: 34px; padding-left: 8px; padding-right: 8px; }
+
+/* полный экран: ночной вид — жёлтый приглушён, фон чёрный; во время просмотра без движения мыши всё, кроме видео, гаснет */
+.ed-stage:fullscreen {
+  --yellow: #8a7a12; --orange: #9a5512; --white: #b9b9b9; --red: #a3122c;
+  background: #000; color: #8d8d8d;
+}
+.ed-stage:fullscreen .tl { border-color: #1c1c1c; }
+.ed-stage:fullscreen .tl-strip { opacity: .4; }
+.ed-stage:fullscreen .tl-wave { opacity: .4; }
+.ed-stage:fullscreen .tl-ruler span { border-left-color: #3a3a3a; }
+.ed-stage:fullscreen .pbtn { background: #161616; color: var(--white); }
+.ed-stage:fullscreen .pbtn:hover { background: #2a2a2a; color: #e0e0e0; }
+.ed-stage:fullscreen .player select { background: #161616; color: var(--white); border-color: #2a2a2a; }
+.ed-stage:fullscreen input.vol { background: #222; }
+.ed-stage:fullscreen input.vol::-webkit-slider-thumb { border-color: #000; }
+.ed-stage:fullscreen .tl-vrow { background: rgba(255,255,255,.05); }
+.ed-stage:fullscreen .tl-vrow b { background: #161616; color: #9a9a9a; }
+.ed-stage:fullscreen .big-play { opacity: .75; }
+.ed-stage:fullscreen > :not(.ed-screen) { transition: opacity .45s ease; }
+.ed-stage.is-idle > :not(.ed-screen) { opacity: 0; }
+.ed-stage.is-idle, .ed-stage.is-idle * { cursor: none !important; }

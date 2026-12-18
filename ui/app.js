@@ -883,7 +883,24 @@ function toggleFull() {
   if (document.fullscreenElement) document.exitFullscreen();
   else if ($("edStage").requestFullscreen) $("edStage").requestFullscreen().catch(() => {});
 }
-document.addEventListener("fullscreenchange", () => { api.set_fullscreen(!!document.fullscreenElement); });
+document.addEventListener("fullscreenchange", () => { api.set_fullscreen(!!document.fullscreenElement); edWake(); });
+
+// на весь экран во время просмотра: мышь не двигается 2,5 с — шкала и кнопки гаснут, курсор прячется
+let edIdleTimer = 0;
+function edWake() {
+  $("edStage").classList.remove("is-idle");
+  clearTimeout(edIdleTimer);
+  if (document.fullscreenElement === $("edStage") && !video.paused) {
+    edIdleTimer = setTimeout(() => {
+      if (document.fullscreenElement === $("edStage") && !video.paused && !$("edStage").matches(":has(> :not(.ed-screen):hover)"))
+        $("edStage").classList.add("is-idle");
+    }, 2500);
+  }
+}
+["mousemove", "mousedown", "wheel"].forEach((name) => $("edStage").addEventListener(name, edWake, { passive: true }));
+document.addEventListener("keydown", () => { if (document.fullscreenElement) edWake(); });
+video.addEventListener("play", edWake);
+video.addEventListener("pause", edWake);
 
 ["play", "pause", "seeked", "loadedmetadata", "ended", "timeupdate"].forEach((name) => video.addEventListener(name, drawPlayer));
 video.addEventListener("play", () => requestAnimationFrame(playerLoop));

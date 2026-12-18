@@ -50,6 +50,25 @@ video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: con
 .time { font: italic 17px var(--display); font-variant-numeric: tabular-nums; }
 .keys { margin-left: auto; font-size: 12px; opacity: .75; text-align: right; }
 .vol { width: 110px; accent-color: var(--black); }
+
+/* на весь экран: ночной вид — без жёлтого, панели поверх видео; во время просмотра без движения мыши гаснут */
+body.full { border: 0; position: relative; --yellow: #8a7a12; --orange: #9a5512; --red: #a3122c; }
+body.full .screen { position: absolute; inset: 0; }
+body.full .bar, body.full .controls { position: absolute; left: 0; right: 0; z-index: 2; color: #9a9a9a; transition: opacity .45s ease; }
+body.full .bar { top: 0; background: linear-gradient(rgba(0,0,0,.85), rgba(0,0,0,.55)); }
+body.full .controls { bottom: 0; background: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.88)); }
+body.full .b { background: #161616; border-color: #161616; color: #b5b5b5; }
+body.full .b:hover { background: #2a2a2a; }
+body.full .b.light { background: transparent; border-color: #333; color: #b5b5b5; }
+body.full .b.on { color: var(--yellow); }
+body.full .b.discord { background: #2c3377; border-color: #2c3377; color: #c9ccee; }
+body.full .track { background: #111; border-color: #111; }
+body.full .head { background: #bbb; }
+body.full .vol { accent-color: #666; }
+body.full .big { opacity: .7; }
+body.full .osd { border-color: var(--yellow); top: 70px; }
+body.full.idle .bar, body.full.idle .controls { opacity: 0; }
+body.full.idle, body.full.idle * { cursor: none !important; }
 </style>
 </head>
 <body>
@@ -62,6 +81,7 @@ video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: con
     <button class="b discord" id="send" title="Отправить в Discord">В Discord</button>
     <select class="b discord" id="sendTo" title="Отправить в канал Discord" hidden></select>
     <button class="b" id="open" title="Открыть в программе — обрезать, сжать, разрезать">В программе</button>
+    <button class="b light" id="full" title="На весь экран — ночной вид (F или двойное нажатие по видео)">⛶</button>
     <button class="b light" id="close" title="Закрыть и вернуться в галерею (Esc)">✕</button>
   </div>
   <div class="screen" id="screen">
@@ -94,7 +114,7 @@ function demoApi() {
   const st = () => ({ url: window.DEMO_VIDEO || "", path: "demo" + i, name: list[i].name, when: i ? i + " ч назад" : "только что",
     size_mb: 42, favorite: i === 1, index: i, total: list.length, markers: [12, 33], channels: ["клипы", "Шинри"], close_key: "Alt+Z" });
   return { current: async () => st(), step: async (d) => { i = Math.max(0, Math.min(list.length - 1, i + d)); return st(); },
-    close: async () => osd("закрыто (демо)"), act: async (w) => ({ text: "демо: " + w }) };
+    close: async () => osd("закрыто (демо)"), fullscreen: async (on) => on, act: async (w) => ({ text: "демо: " + w }) };
 }
 function whenReady(fn) {
   if (window.pywebview && window.pywebview.api) { api = window.pywebview.api; fn(); return; }
@@ -135,7 +155,8 @@ function show(state) {
     $("sendTo").add(head);
     ch.forEach((name, i) => $("sendTo").add(new Option("→ " + name, String(i))));
   }
-  $("keys").textContent = "Пробел — пауза · ← → — 5 с · PageUp / PageDown — другой клип · Esc — к галерее · " + state.close_key + " — в игру";
+  $("keys").textContent = "Пробел — пауза · ← → — 5 с · PageUp / PageDown — другой клип · F — на весь экран · Esc — выйти · " + state.close_key + " — в игру";
+  setFull(!!state.full, false);
   if (video.dataset.path !== state.path) {
     video.dataset.path = state.path;
     video.src = state.url;
@@ -188,7 +209,32 @@ async function act(what) {
 }
 function close() { video.pause(); api.close(); }
 
-$("screen").addEventListener("click", togglePlay);
+// ---- на весь экран и ночной вид
+let clickTimer = 0, idleTimer = 0;
+function setFull(on, tell) {
+  document.body.classList.toggle("full", on);
+  $("full").textContent = on ? "🗗" : "⛶";
+  $("full").title = on ? "Обратно в окно (F)" : "На весь экран — ночной вид (F или двойное нажатие по видео)";
+  if (tell && api.fullscreen) api.fullscreen(on);
+  wake();
+}
+function wake() {   // мышь не двигается 2,5 с во время просмотра на весь экран — панели гаснут, курсор прячется
+  document.body.classList.remove("idle");
+  clearTimeout(idleTimer);
+  if (!document.body.classList.contains("full") || video.paused) return;
+  idleTimer = setTimeout(() => {
+    if (document.body.classList.contains("full") && !video.paused && !document.querySelector(".bar:hover, .controls:hover"))
+      document.body.classList.add("idle");
+  }, 2500);
+}
+["mousemove", "mousedown", "wheel", "keydown"].forEach((e) => document.addEventListener(e, wake, { passive: true }));
+video.addEventListener("play", wake);
+video.addEventListener("pause", wake);
+$("full").onclick = () => setFull(!document.body.classList.contains("full"), true);
+
+// одиночное нажатие — пауза, двойное — на весь экран
+$("screen").addEventListener("click", () => { clearTimeout(clickTimer); clickTimer = setTimeout(togglePlay, 220); });
+$("screen").addEventListener("dblclick", () => { clearTimeout(clickTimer); setFull(!document.body.classList.contains("full"), true); });
 $("screen").addEventListener("wheel", (e) => { e.preventDefault(); setVol(video.volume + (e.deltaY < 0 ? 0.05 : -0.05)); }, { passive: false });
 $("play").onclick = togglePlay;
 $("mute").onclick = () => { video.muted = !video.muted; };
@@ -218,8 +264,9 @@ document.addEventListener("keydown", (e) => {
     Space: togglePlay, KeyK: togglePlay, KeyM: () => { video.muted = !video.muted; },
     ArrowLeft: () => seekBy(e.shiftKey ? -1 : -5), ArrowRight: () => seekBy(e.shiftKey ? 1 : 5),
     ArrowUp: () => setVol(video.volume + 0.05), ArrowDown: () => setVol(video.volume - 0.05),
-    PageUp: () => step(-1), PageDown: () => step(1),
-    Home: () => { video.currentTime = 0; }, Escape: close,
+    PageUp: () => step(-1), PageDown: () => step(1), KeyF: () => setFull(!document.body.classList.contains("full"), true),
+    Home: () => { video.currentTime = 0; },
+    Escape: () => { if (document.body.classList.contains("full")) setFull(false, true); else close(); },   // сначала из полного экрана
   };
   const fn = keys[e.code];
   if (!fn) return;

@@ -41,6 +41,12 @@ class PlayerApi:
     def close(self):
         self._app.player_close(back_to_gallery=True)
 
+    def fullscreen(self, on):
+        """На весь монитор или обратно в окно (запоминается до закрытия программы)."""
+        self._app.player_full = bool(on)
+        threading.Thread(target=self._app.player_place, kwargs={"load": False}, daemon=True).start()
+        return self._app.player_full
+
     def act(self, what):
         """copy, fav, open, send:<номер канала>"""
         return self._app.player_act(str(what))
@@ -483,7 +489,7 @@ class App:
                 "size_mb": round(clip["size"] / 1048576), "favorite": bool(clip.get("favorite")),
                 "index": idx, "total": len(clips), "markers": clip.get("markers") or [],
                 "channels": [ch["name"] for ch in clip_tools.channels(self.cfg)],
-                "close_key": self.cfg["hotkey_overlay"] or "Esc"}
+                "close_key": self.cfg["hotkey_overlay"] or "Esc", "full": bool(getattr(self, "player_full", False))}
 
     def player_step(self, delta):
         clips = self.player_clips()
@@ -526,7 +532,7 @@ class App:
         return True
 
     def player_place(self, load=True):
-        """На монитор с игрой: 82% экрана по центру, поверх всего, с фокусом."""
+        """На монитор с игрой: 82% экрана по центру (или весь монитор), поверх всего, с фокусом."""
         win = getattr(self, "player_window", None)
         if win is None or not getattr(self, "player_visible", False):
             return
@@ -535,7 +541,8 @@ class App:
         except Exception:
             pass
         mon = self.monitor_rect() or {"x": 0, "y": 0, "w": 1920, "h": 1080}
-        w, h = int(mon["w"] * 0.82), int(mon["h"] * 0.82)
+        share = 1.0 if getattr(self, "player_full", False) else 0.82
+        w, h = int(mon["w"] * share), int(mon["h"] * share)
         hwnd = None
         for _ in range(20):   # окно WinForms появляется не сразу
             hwnd = winutil.app_window(PLAYER_TITLE)
