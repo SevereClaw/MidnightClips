@@ -155,6 +155,54 @@ if __name__ == "__main__":
         time.sleep(0.6)
     assert pressed == ["record"] and not toast.menu_open, ("клавиши в меню без фокуса", pressed, toast.menu_open)
     print("меню без фокуса: клавиши дошли, активное окно не сменилось", flush=True)
+
+    # мышь в меню: игре не достаётся ничего — системный курсор стоит, меню ведёт свой курсор и нажимается мышью
+    class POINT(ctypes.Structure):
+        _fields_ = [("x", ctypes.c_long), ("y", ctypes.c_long)]
+
+    def cursor():
+        pt = POINT()
+        user32.GetCursorPos(ctypes.byref(pt))
+        return pt.x, pt.y
+
+    MOVE, LDOWN, LUP, WHEEL = 0x0001, 0x0002, 0x0004, 0x0800
+    user32.SetCursorPos(rect["x"] + rect["w"] // 2, rect["y"] + rect["h"] // 2)
+    pressed.clear()
+    toast.toggle_menu(rect, model, action)
+    time.sleep(1.0)
+    assert toast.menu_open and toast.menu_mouse, "мышь меню не перехватывается: %s" % toast.errors
+    system = cursor()
+    start_at = toast.menu_cursor
+    assert start_at is not None, "курсор меню не нарисован"
+    for _ in range(5):
+        user32.mouse_event(MOVE, 30, 12, 0, 0)
+        time.sleep(0.03)
+    time.sleep(0.2)
+    assert cursor() == system, "системный курсор сдвинулся — движение мыши дошло бы до игры: %s → %s" % (system, cursor())
+    assert toast.menu_cursor[0] > start_at[0] and toast.menu_cursor[1] > start_at[1], \
+        "курсор меню не поехал: %s → %s" % (start_at, toast.menu_cursor)
+    print("мышь в меню: системный курсор стоит, курсор меню %s → %s" % (start_at, toast.menu_cursor), flush=True)
+    box = next(b for b in toast.menu_boxes if b[4] == "record")
+    target = ((box[0] + box[2]) // 2, (box[1] + box[3]) // 2)
+    for _ in range(60):   # подвести курсор меню к плитке «запись» (у мыши есть ускорение — шагами)
+        x, y = toast.menu_cursor
+        if box[0] + 6 <= x <= box[2] - 6 and box[1] + 6 <= y <= box[3] - 6:
+            break
+        user32.mouse_event(MOVE, max(-40, min(40, target[0] - x)), max(-40, min(40, target[1] - y)), 0, 0)
+        time.sleep(0.04)
+    user32.mouse_event(LDOWN, 0, 0, 0, 0)
+    user32.mouse_event(LUP, 0, 0, 0, 0)
+    time.sleep(0.6)
+    assert pressed == ["record"], ("нажатие мышью в меню не дошло", pressed, toast.menu_cursor, box)
+    assert cursor() == system, "системный курсор сдвинулся"
+    user32.keybd_event(0x1B, 0, 0, 0)
+    user32.keybd_event(0x1B, 0, 2, 0)
+    time.sleep(0.6)
+    assert not toast.menu_open and not toast.menu_mouse, "меню закрылось, а мышь не отпущена"
+    user32.mouse_event(MOVE, 25, 0, 0, 0)
+    time.sleep(0.2)
+    assert cursor() != system, "после меню мышь не вернулась к системе"
+    print("мышь в меню: нажатие дошло до плитки, после закрытия мышь снова у системы", flush=True)
     print("меню поверх игры: открытие, нажатия и закрытие — ok", flush=True)
 
     # анимация: меню появляется и исчезает плавно — много кадров, а не десяток

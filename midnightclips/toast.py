@@ -14,7 +14,7 @@ import threading
 import time
 from types import SimpleNamespace
 
-from .hotkeys import KeyGrab
+from .hotkeys import KeyGrab, MouseGrab
 
 YELLOW, BLACK, WHITE, RED = "#FFE100", "#0A0A0A", "#FFFFFF", "#E4002B"
 KEY = "#010203"   # этот цвет становится прозрачным у окна-точки
@@ -53,6 +53,9 @@ class Toast(threading.Thread):
         self.menu_alive = False  # окно меню ещё на экране (в том числе пока закрывается)
         self.menu_grab = False   # клавиши меню берутся перехватом, а фокус остаётся у игры
         self.menu_stole_focus = False   # для проверки: меню стало активным окном (так быть не должно)
+        self.menu_mouse = False  # мышь у меню (игра её не получает), курсор меню рисуется сам
+        self.menu_cursor = None  # для проверки: где курсор меню (x, y) от угла меню
+        self.menu_boxes = []     # для проверки: плитки меню (x1, y1, x2, y2, id)
 
     # ------------------------------------------------- вызывается из любых потоков
 
@@ -182,7 +185,7 @@ class Toast(threading.Thread):
                 "timer": None, "anim": None, "size": (0, 0), "t0": 0.0, "intro": 1.0, "march": 0.0,
                 "flash": (None, 0.0), "clock": "", "blink": None, "bands": [], "pose": {}, "tiles": 0,
                 "closing": False, "from": 0.0, "last": 0.0, "timing": False,
-                "grab": None, "key": None, "prev": None}
+                "grab": None, "key": None, "prev": None, "mgrab": None, "mseen": -1, "mtick": None}
         GREY, DIM, SOFT = "#2A2A2A", "#161616", "#BDBDBD"
         DAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
         MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября",
@@ -231,6 +234,68 @@ class Toast(threading.Thread):
                 except Exception:
                     pass
 
+        def mouse_release():
+            """Отдать мышь обратно (игре): перехват снять, свой курсор убрать."""
+            if menu["mtick"]:
+                try:
+                    root.after_cancel(menu["mtick"])
+                except Exception:
+                    pass
+                menu["mtick"] = None
+            if menu["mgrab"] is not None:
+                menu["mgrab"].stop()
+                menu["mgrab"] = None
+                if menu["canvas"] is not None:
+                    try:
+                        menu["canvas"].delete("vcursor")
+                    except Exception:
+                        pass
+            self.menu_mouse = False
+
+        def cursor_draw():
+            """Курсор меню: системный стоит на месте (мышь перехвачена), а этот ездит за мышью."""
+            canvas, mg = menu["canvas"], menu["mgrab"]
+            if canvas is None or mg is None:
+                return
+            w, h = menu["size"]
+            k = max(0.8, min(2.0, h / 1080.0, w / 1400.0)) * 1.25
+            x, y = mg.x, mg.y
+            arrow = [(0, 0), (0, 17), (4.5, 13), (7.5, 20), (10.5, 18.8), (7.6, 12), (13, 12)]
+            canvas.delete("vcursor")
+            canvas.create_polygon(*[c for px, py in arrow for c in (x + px * k, y + py * k)],
+                                  fill=YELLOW, outline=BLACK, width=max(2, int(1.6 * k)), joinstyle="miter", tags="vcursor")
+            canvas.tag_raise("vcursor")
+            self.menu_cursor = (x, y)
+
+        def mouse_tick():
+            """Часто: окно меню живо (перехват не отпустит мышь), курсор и подсветка плитки — за мышью."""
+            menu["mtick"] = None
+            mg = menu["mgrab"]
+            if mg is None or menu["win"] is None:
+                return
+            mg.alive()
+            if mg.moves != menu["mseen"]:
+                menu["mseen"] = mg.moves
+                if not menu["closing"]:
+                    ident = menu_at(mg.x, mg.y)
+                    if ident != menu["hover"]:
+                        menu["hover"] = ident
+                        menu_draw()   # рисует и курсор
+                    else:
+                        cursor_draw()
+            menu["mtick"] = root.after(8, mouse_tick)
+
+        def mouse_event(kind, x, y, delta):
+            if menu["win"] is None or menu["closing"]:
+                return
+            ident = menu_at(x, y)
+            if kind == "click":
+                menu_act(ident)
+            elif kind == "context" and ident:
+                menu_act("ctx:" + ident)
+            elif kind == "wheel" and delta:
+                menu_step(0, -1 if delta > 0 else 1)
+
         def menu_destroy():
             for name in ("timer", "anim"):
                 if menu[name]:
@@ -248,6 +313,7 @@ class Toast(threading.Thread):
             menu["bands"] = []
             menu["closing"] = False
             menu["key"] = None
+            mouse_release()
             if menu["grab"] is not None:
                 menu["grab"].stop()
                 menu["grab"] = None
@@ -269,6 +335,7 @@ class Toast(threading.Thread):
                 menu_destroy()
                 return
             menu["closing"] = True
+            mouse_release()   # меню гаснет — мышь сразу снова у игры
             menu["from"] = menu["intro"]
             menu["t0"] = time.perf_counter()
             self.menu_open = False
@@ -543,6 +610,8 @@ class Toast(threading.Thread):
             menu["tiles"] = len(tiles)
             menu["pose"] = {}
             menu_pose()
+            self.menu_boxes = list(menu["boxes"])   # для проверок: где какая плитка
+            cursor_draw()
 
         def menu_pose():
             """Расставить группы по текущему шагу анимации (0 — меню ещё нет, 1 — всё на местах). Только сдвиги — дёшево."""
@@ -780,6 +849,17 @@ class Toast(threading.Thread):
                     self.errors.append("перехват клавиш меню не встал — меню возьмёт фокус")
                     grab = None
             self.menu_grab = grab is not None
+            if grab is not None and not os.environ.get("MC_MENU_FREE_MOUSE"):
+                # мышь — тоже только меню: иначе игра (фокус-то у неё) крутит камеру и стреляет
+                mgrab = MouseGrab(rect, lambda kind, x, y, d: self._queue.put(("menu_mouse", kind, x, y, d)))
+                if mgrab.begin():
+                    menu["mgrab"], menu["mseen"] = mgrab, -1
+                    self.menu_mouse = True
+                    for c in [canvas] + bands:
+                        c.configure(cursor="none")   # системный курсор стоит — не показывать его над меню
+                    menu["mtick"] = root.after(8, mouse_tick)
+                else:
+                    self.errors.append("перехват мыши меню не встал — мышь работает как раньше")
             if WIN:   # в запись меню не попадает
                 try:
                     user32 = ctypes.windll.user32
@@ -840,6 +920,8 @@ class Toast(threading.Thread):
                     menu_act(item[1])
                 elif item[0] == "menu_reload":
                     menu_reload()
+                elif item[0] == "menu_mouse":
+                    guard(mouse_event)(*item[1:])
                 elif item[0] == "menu_key" and menu["key"] is not None:
                     guard(menu["key"])(SimpleNamespace(keysym=item[1], char=item[2]))
             root.after(15, poll)   # часто: от нажатия клавиши до появления меню не должно быть заметной паузы
