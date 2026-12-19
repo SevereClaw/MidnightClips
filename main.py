@@ -202,6 +202,35 @@ class App:
         threading.Thread(target=self.syv_mic_loop, daemon=True, name="syv-mic").start()
         threading.Thread(target=self.activity_loop, daemon=True, name="activity").start()
         self.presence.start()
+        threading.Thread(target=self.presence_app_from_bot, daemon=True, name="presence-app").start()
+
+    def presence_app_from_bot(self):
+        """Статусу в Discord нужен номер приложения. Если бот уже подключён, а номера нет — берём номер бота."""
+        if str(self.cfg["discord_app_id"] or "").strip() or not str(self.cfg["discord_bot_token"] or "").strip():
+            return
+        try:
+            found = discord_bot.app_id(self.cfg["discord_bot_token"])
+        except Exception as exc:
+            self.recorder._log("статус Discord: номер приложения у бота не узнать: %s" % exc)
+            return
+        if found and not str(self.cfg["discord_app_id"] or "").strip():
+            self.cfg.update({"discord_app_id": found})
+            self.update_presence()
+
+    def presence_note(self):
+        """Строка под выключателем статуса: что сейчас с ним."""
+        cfg = self.cfg
+        if not cfg["discord_presence"]:
+            return ""
+        if not str(cfg["discord_app_id"] or "").strip():
+            return "нужен бот — подключите его ниже (его имя будет в статусе: «Играет в …»), или впишите Application ID"
+        if self.recorder.state != "on":
+            return "покажется, когда идёт захват"
+        note = self.presence.note
+        if note == "показывается":
+            return ("показывается. Не видно в профиле — в Discord включите: Настройки → Конфиденциальность активности → "
+                    "«Показывать текущую активность»")
+        return note or "подключаюсь к Discord…"
 
     def activity_loop(self):
         """Раз в пару секунд — что сейчас попадает в запись: игра или рабочий стол / Discord, а если на экране
@@ -1260,7 +1289,7 @@ class Api:
         data["clips_dir_default"] = default_clips_dir()
         data["clips_free"] = storage.free_space(data["clips_dir_resolved"])
         data["moving"] = self._app.mover.busy
-        data["presence_note"] = self._app.presence.note if self._app.cfg["discord_presence"] else ""
+        data["presence_note"] = self._app.presence_note()
         return data
 
     def set_settings(self, values):
@@ -1511,9 +1540,14 @@ class Api:
             if token != self._app.cfg["discord_bot_token"]:
                 self._app.cfg.update({"discord_bot_token": token})
         try:
-            return discord_bot.overview(self._app.cfg["discord_bot_token"])
+            info = discord_bot.overview(self._app.cfg["discord_bot_token"])
         except discord_bot.BotError as exc:
             return {"error": str(exc)}
+        if info.get("id") and not str(self._app.cfg["discord_app_id"] or "").strip():
+            # статус «Играет в …» — от имени этого же бота: отдельное приложение заводить не нужно
+            self._app.cfg.update({"discord_app_id": info["id"]})
+            threading.Thread(target=self._app.update_presence, daemon=True).start()
+        return info
 
     def discord_bot_add(self, channel_id, name=""):
         """Добавить канал сервера в список каналов отправки (вебхук берётся готовый или создаётся).

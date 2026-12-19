@@ -2128,6 +2128,7 @@ async function loadBot(token) {
   }
   botData = data;
   drawBot();
+  if (data.id && !settings.discord_app_id) applySettings(await api.get_settings());   // номер для статуса взят у бота
 }
 function drawBot() {
   const box = $("botServers");

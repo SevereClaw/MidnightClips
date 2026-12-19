@@ -35,6 +35,7 @@ def fake(token, method, path, body=None, timeout=10):
 
 discord_bot._call = fake
 info = discord_bot.overview("good")
+assert info["id"] == "42" and discord_bot.app_id("good") == "42" and discord_bot.app_id("") == "", info  # номер для статуса в Discord
 assert info["name"] == "MidnightBot" and "client_id=42" in info["invite"] and "permissions=536871936" in info["invite"], info
 own, other = info["servers"]
 assert [c["name"] for c in own["channels"]] == ["клипы", "мемы"], own   # голосовые не показываем, порядок как в Discord

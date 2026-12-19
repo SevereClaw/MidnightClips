@@ -61,6 +61,7 @@ def overview(token):
     if not (token or "").strip():
         raise BotError("Вставьте токен бота.")
     me = _call(token, "GET", "/users/@me")
+    app_id = str(me.get("id", ""))   # у бота номер пользователя = номер его приложения: годится для статуса
     invite = ("https://discord.com/oauth2/authorize?client_id=%s&scope=bot&permissions=%d"
               % (me.get("id", ""), PERMISSIONS))
     servers = []
@@ -83,7 +84,14 @@ def overview(token):
         server["channels"] = [{"id": str(c["id"]), "name": c.get("name", ""), "url": hooks.get(str(c["id"]), "")}
                               for c in channels]
         servers.append(server)
-    return {"name": me.get("username", ""), "invite": invite, "servers": servers}
+    return {"name": me.get("username", ""), "id": app_id, "invite": invite, "servers": servers}
+
+
+def app_id(token):
+    """Номер приложения бота (для статуса «Играет в …» в Discord) или ""."""
+    if not (token or "").strip():
+        return ""
+    return str(_call(token, "GET", "/users/@me").get("id", ""))
 
 
 def channel_webhook(token, channel_id):
