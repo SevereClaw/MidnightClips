@@ -16,6 +16,8 @@ presence.RETRY = 1.0
 presence.BAD_ID_RETRY = 1.0
 presence.MIN_GAP = 0.6
 presence.REFRESH = 2.0
+presence.TIMEOUT = 1.0
+presence.HUNG_RETRY = 1.0
 
 
 WINDOWS = sys.platform == "win32"
@@ -31,6 +33,7 @@ class FakeDiscord:
         self.listener = None
         self.conns = []
         self.stopped = False
+        self.silent = False    # канал открыт, а Discord молчит (завис)
 
     def start(self):
         if WINDOWS:
@@ -109,6 +112,8 @@ class FakeDiscord:
         try:
             while True:
                 op, data = self._recv(conn)
+                if op == 0 and self.silent:
+                    continue
                 if op == 0:
                     client = data["client_id"]
                     self.hello.append(client)
@@ -221,11 +226,24 @@ def main():
     d2.start()
     assert wait(lambda: d2.got and d2.got[-1][2]["activity"].get("state") == "Сохранено: 1 клип", 8), d2.got
     print("Discord перезапустили: ok")
+    # 9б) канал Discord есть, а он молчит — статус не виснет, пишет «не отвечает», потом подключается сам
+    d2.stop()
+    dz = FakeDiscord(folder)
+    dz.silent = True
+    p.set("123", {"details": "Клипаю Dying Light 2", "state": "Сохранено: 2 клипа"})
+    dz.start()
+    assert wait(lambda: p.note.startswith("Discord не отвечает"), 10), p.note
+    assert [x for x in log if "не отвечает" in x or "не ответил" in x], log
+    dz.silent = False
+    assert wait(lambda: dz.got and dz.got[-1][2]["activity"].get("state") == "Сохранено: 2 клипа", 10), dz.got
+    assert p.note == "показывается", p.note
+    print("Discord молчит: ok — потом подключился сам")
+    d2 = dz
     # 10) Discord перезапустили, а статус тот же — вернётся сам при повторной отправке
     d2.stop()
     d3 = FakeDiscord(folder)
     d3.start()
-    assert wait(lambda: d3.got and d3.got[-1][2]["activity"].get("state") == "Сохранено: 1 клип", 8), d3.got
+    assert wait(lambda: d3.got and d3.got[-1][2]["activity"].get("state") == "Сохранено: 2 клипа", 8), d3.got
     print("Discord перезапустили, статус не менялся: ok")
     d2 = d3
     p.stop()

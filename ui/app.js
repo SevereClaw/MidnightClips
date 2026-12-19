@@ -30,6 +30,7 @@ const demo = {
 const demoApi = {
   get_state: async () => ({ state: "on", message: "", encoder: "NVIDIA NVENC", capture: "Desktop Duplication", audio_note: "", window_active: true, buffer_in_memory: true, buffer_mb: 99, fps_real: 59.8, fps_target: 60, slow: false, fallback: false, recording: !!demo.rec, hotkeys: { clip: true, record: true }, version: "демо", update: { status: "ready", latest: "0.1.7", current: "0.1.5", message: "" } }),
   get_settings: async () => Object.assign(demo.settings, { clips_free: 412e9, moving: false }),
+  presence_status: async () => demo.settings.presence_note,
   syv_state: async () => ({ ok: true, connected: true, muted: false, fx: false, fxVoice: "ДЕМОН", presets: ["ЧИСТЫЙ", "СТРИМ", "СЫРОЙ", "Гирсешен"], active: "СТРИМ" }),
   list_drives: async () => [
     { root: "C:\\", label: "Windows", free: 84e9, total: 512e9, removable: false, network: false, current: !demo.settings.clips_dir },
@@ -3206,6 +3207,14 @@ async function init() {
   applySettings(settings);
 }
 setInterval(async () => { if (started && !document.hidden) applyState(await api.get_state()); }, 5000);
+// строка «Сейчас: …» у статуса Discord меняется сама, пока открыты настройки
+setInterval(async () => {
+  const el = $("presenceNote");
+  if (!started || document.hidden || !el || !el.offsetParent || !settings.discord_presence) return;
+  const note = await api.presence_status();
+  el.textContent = note ? "Сейчас: " + note : "";
+  el.hidden = !note;
+}, 2000);
 let started = false;
 function start() { if (!started) { started = true; init(); } }
 window.addEventListener("pywebviewready", start);

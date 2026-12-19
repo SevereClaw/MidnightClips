@@ -18,7 +18,23 @@ MIN_GAP = 5.0        # у Discord предел — 5 смен статуса з�
 RETRY = 20.0         # Discord не запущен — пробовать снова через столько секунд
 BAD_ID_RETRY = 600   # Discord не знает такого приложения
 REFRESH = 60.0       # тот же статус раз в минуту ещё раз — так видно, что Discord перезапустили, и статус вернётся
-TIMEOUT = 5.0
+TIMEOUT = 5.0        # Discord не ответил за столько секунд — этот канал не тот или Discord завис
+HUNG_RETRY = 10.0
+
+
+class Silent(OSError):
+    """Канал открылся, а Discord молчит."""
+
+
+def _pipe_waiting(handle):
+    """Сколько байт ждут в именованном канале Windows (чтение без ожидания)."""
+    import ctypes
+    from ctypes import wintypes
+    avail = wintypes.DWORD(0)
+    ok = ctypes.windll.kernel32.PeekNamedPipe(wintypes.HANDLE(handle), None, 0, None, ctypes.byref(avail), None)
+    if not ok:
+        raise OSError("Discord закрыл связь")
+    return avail.value
 
 
 class Ipc:
@@ -41,31 +57,40 @@ class Ipc:
                 out += [os.path.join(base, sub, "discord-ipc-%d" % i) for i in range(10)]
         return out
 
-    def connect(self):
-        """Найти Discord и поздороваться. Возвращает ответ READY; OSError — Discord не запущен;
-        ValueError — Discord не принял номер приложения."""
-        for path in self._candidates():
-            try:
-                if path.startswith("\\\\"):
-                    self._pipe = open(path, "r+b", buffering=0)
-                else:
-                    if not os.path.exists(path):
-                        continue
-                    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-                    sock.settimeout(TIMEOUT)
-                    sock.connect(path)
-                    self._sock = sock
-                break
-            except OSError:
-                self._pipe = self._sock = None
+    def _open(self, path):
+        if path.startswith("\\\\"):
+            self._pipe = open(path, "r+b", buffering=0)
         else:
-            raise OSError("Discord не запущен")
-        self.send(OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
-        op, data = self.recv()
-        if op == OP_CLOSE or data.get("evt") != "READY":
-            self.close()
-            raise ValueError(data.get("message") or "Discord не принял приложение %s" % self.client_id)
-        return data
+            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sock.settimeout(TIMEOUT)
+            sock.connect(path)
+            self._sock = sock
+
+    def connect(self):
+        """Найти Discord и поздороваться. Возвращает ответ READY; Silent — канал есть, но Discord молчит;
+        OSError — Discord не запущен; ValueError — Discord не принял номер приложения.
+        Каналов discord-ipc-N может быть несколько (Discord, PTB, Canary, Development) — пробуются все по очереди."""
+        silent = None
+        for path in self._candidates():
+            if not path.startswith("\\\\") and not os.path.exists(path):
+                continue
+            try:
+                self._open(path)
+            except OSError:
+                self.close()
+                continue
+            try:
+                self.send(OP_HANDSHAKE, {"v": 1, "client_id": self.client_id})
+                op, data = self.recv()
+            except OSError as e:   # молчит или закрыл — следующий канал
+                self.close()
+                silent = Silent("канал %s не отвечает (%s)" % (path.rsplit("\\", 1)[-1].rsplit("/", 1)[-1], e))
+                continue
+            if op == OP_CLOSE or data.get("evt") != "READY":
+                self.close()
+                raise ValueError(data.get("message") or "Discord не принял приложение %s" % self.client_id)
+            return data
+        raise silent or OSError("Discord не запущен")
 
     def _write(self, raw):
         if self._pipe is not None:
@@ -78,11 +103,21 @@ class Ipc:
 
     def _read(self, n):
         out = b""
+        end = time.time() + TIMEOUT
         while len(out) < n:
             if self._pipe is not None:
+                # чтение из канала Windows ждёт без конца — сначала посмотреть, пришло ли что-нибудь
+                handle = __import__("msvcrt").get_osfhandle(self._pipe.fileno())
+                while not _pipe_waiting(handle):
+                    if time.time() > end:
+                        raise Silent("Discord не ответил за %d с" % TIMEOUT)
+                    time.sleep(0.02)
                 part = self._pipe.read(n - len(out))
             elif self._sock is not None:
-                part = self._sock.recv(n - len(out))
+                try:
+                    part = self._sock.recv(n - len(out))
+                except socket.timeout:
+                    raise Silent("Discord не ответил за %d с" % TIMEOUT)
             else:
                 raise OSError("нет связи с Discord")
             if not part:
@@ -148,6 +183,11 @@ class Presence:
         self._thread = threading.Thread(target=self._loop, daemon=True, name="discord-presence")
         self._thread.start()
 
+    @property
+    def waiting(self):
+        """Показывать пока нечего (нет игры и записи)."""
+        return self._want is None
+
     def set(self, client_id, activity):
         want = (str(client_id), activity) if client_id and activity else None
         if want != self._want:
@@ -194,7 +234,7 @@ class Presence:
                 except OSError:
                     pass
                 self._drop()
-                self.note = ""
+            self.note = ""
             self._shown = None
             return
         client_id, activity = want
@@ -211,6 +251,11 @@ class Presence:
                 self._say("id:" + client_id, "статус Discord: %s (%s)" % (self.note, e))
                 self._next_try = now + BAD_ID_RETRY
                 return
+            except Silent as e:
+                self.note = "Discord не отвечает — перезапустите Discord"
+                self._say("silent", "статус Discord: %s" % e)
+                self._next_try = now + HUNG_RETRY
+                return
             except OSError:
                 self.note = "Discord не запущен"
                 self._next_try = now + RETRY
@@ -222,10 +267,11 @@ class Presence:
         self._last_send = now
         try:
             reply = self._ipc.command("SET_ACTIVITY", {"pid": os.getpid(), "activity": activity})
-        except OSError:
+        except OSError as e:
             self._drop()
-            self.note = "Discord не запущен"
-            self._next_try = now + RETRY
+            self.note = "Discord не отвечает — перезапустите Discord" if isinstance(e, Silent) else "Discord не запущен"
+            self._say("lost:%s" % type(e).__name__, "статус Discord: связь пропала: %s" % e)
+            self._next_try = now + (HUNG_RETRY if isinstance(e, Silent) else RETRY)
             return
         if reply.get("evt") == "ERROR":
             message = (reply.get("data") or {}).get("message") or "ошибка"

@@ -226,6 +226,9 @@ class App:
             return "нужен бот — подключите его ниже (его имя будет в статусе: «Играет в …»), или впишите Application ID"
         if self.recorder.state != "on":
             return "покажется, когда идёт захват"
+        if self.presence.waiting:
+            return ("покажется, когда на экране игра или идёт запись" if self.cfg["buffer_enabled"]
+                    else "покажется, когда идёт запись")
         note = self.presence.note
         if note == "показывается":
             return ("показывается. Не видно в профиле — в Discord включите: Настройки → Конфиденциальность активности → "
@@ -1291,6 +1294,9 @@ class Api:
         data["moving"] = self._app.mover.busy
         data["presence_note"] = self._app.presence_note()
         return data
+
+    def presence_status(self):
+        return self._app.presence_note()
 
     def set_settings(self, values):
         app = self._app
