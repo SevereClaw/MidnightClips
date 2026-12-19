@@ -159,6 +159,10 @@ if __name__ == "__main__":
     time.sleep(0.6)
     polls = toast.polls
     time.sleep(0.2)
+    if toast.polls == polls:   # поток окон стоит — показать, где именно
+        import faulthandler
+        print("ПОТОК ОКОН ЗАВИС — стеки всех потоков:", flush=True)
+        faulthandler.dump_traceback(all_threads=True)
     assert flags["page"] == "main" and flags["hidden"] == ["gal:1"], (flags, pressed, toast.menu_open, toast.errors, toast.mouse_log,
                                                                        "очередь окон: %d → %d" % (polls, toast.polls))
     toast.menu_press("record")

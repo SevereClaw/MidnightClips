@@ -1,0 +1,26 @@
+name: overlay-debug   # временно: ищем, где зависает меню Alt+Z (только для ветки)
+on:
+  push:
+    branches: ['claude/gallant-keller-fa9b1f']
+    paths: ['.github/workflows/overlay-debug.yml', 'tests/test_overlay_win.py', 'midnightclips/toast.py']
+jobs:
+  overlay:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        n: [1, 2, 3, 4, 5, 6]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: FFmpeg
+        run: python tools/ffmpeg_sdk.py
+        env:
+          PYTHONUTF8: "1"
+      - run: python -m pip install -r requirements.txt
+      - name: Окна поверх экрана
+        run: python -X faulthandler tests/test_overlay_win.py
+        env:
+          PYTHONUTF8: "1"
