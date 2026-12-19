@@ -2046,9 +2046,15 @@ static bool applyControl() {   // вызывается из потока зву�
             if (sp2 != std::string::npos) g_appVol[exeOf(rest.substr(sp2 + 1))] = (float)atof(rest.substr(0, sp2).c_str());
         } else if (word == "unset") {
             g_appVol.erase(exeOf(rest));
+        } else if (word == "track") {   // «track 2 gmod.exe»: своя дорожка программы — на ходу (игра нашлась уже после старта)
+            const size_t sp2 = rest.find(' ');
+            const int n = sp2 == std::string::npos ? 0 : atoi(rest.substr(0, sp2).c_str());
+            if (n >= 1 && n <= g_tracks) g_appTrack[exeOf(rest.substr(sp2 + 1))] = n;
+        } else if (word == "untrack") {
+            g_appTrack.erase(exeOf(rest));
         }
     }
-    for (AudioSource* s : g_sources) if (s->pid) s->gain = gainOf(s->exe);
+    for (AudioSource* s : g_sources) if (s->pid) { s->gain = gainOf(s->exe); s->track = trackOf(s->exe); }
     logf("info: volume updated (%d)", (int)cmds.size());
     return true;
 }

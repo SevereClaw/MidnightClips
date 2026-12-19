@@ -766,6 +766,9 @@ class App:
         if voice:
             rows.append({"label": "STEAL YOUR VOICE", "items": voice})
             hint += "   ·   ПКМ по пресету — спрятать"
+            mic = self.overlay_mic_chain()
+            if mic:
+                rows.append({"label": "ОБРАБОТКА МИКРОФОНА", "items": mic})
         model = {"status": status, "recording": recording, "tiles": tiles, "chips": chips, "last": last_text, "hint": hint,
                  "rows": rows, "page": "main"}
         page = getattr(self, "overlay_page", "main")
@@ -949,6 +952,15 @@ class App:
                           "active": name.lower() == active.lower()})
         return items
 
+    def overlay_mic_chain(self):
+        """ИИ-шумодав, шумодав и тембр Steal Your Voice — выключатели (если его версия это умеет)."""
+        state = self.syv.state or {}
+        items = []
+        for key, name in (("denoise", "ИИ-шумодав"), ("gate", "Шумодав"), ("tone", "Тембр")):
+            if isinstance(state.get(key), bool):
+                items.append({"id": "syv:" + key, "name": name, "on": state[key]})
+        return items
+
     def overlay_action(self, ident):
         """Нажатие плитки. True — меню после этого закрыть."""
         if ident == "clip":
@@ -979,6 +991,9 @@ class App:
             return False
         if ident == "syv:fx":
             self.syv.send("fx")
+            return False
+        if ident in ("syv:denoise", "syv:gate", "syv:tone"):
+            self.syv.send(ident[4:])
             return False
         if ident.startswith("syv:preset:"):
             self.syv.send("preset", name=ident[len("syv:preset:"):])

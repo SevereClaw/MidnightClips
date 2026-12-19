@@ -161,6 +161,8 @@ class Recorder:
         self.detect_game = detect_game or (lambda include, exclude: None)   # игра в активном окне: (exe, окно)
         self._track_names = ["Всё вместе"]  # звуковые дорожки текущей записи
         self._game_exe = None             # игра, найденная автоматически, пока её окно открыто
+        self._sound_game = None           # игра на экране при записи всего монитора: её звук — на дорожку «Игра»
+        self._sound_check = 0.0
         self._game_skip = set()           # программы, чьё окно записать не получилось
         self.window_active = False        # сейчас записывается окно, а не весь монитор
         self._window_check = 0.0
@@ -365,6 +367,11 @@ class Recorder:
                     if bool(self._wanted_window()) and not self.window_active:
                         reason = "появилось окно программы — записываю его"
                         break
+                # Весь монитор: какая игра на экране — её звук идёт на дорожку «Игра» (движку — на ходу, без перезапуска).
+                if (helper is not None and self.cfg["capture_target"] == "monitor" and self.cfg["audio"]
+                        and time.time() - self._sound_check > 3):
+                    self._sound_check = time.time()
+                    self._spot_sound_game()
                 if proc.poll() is not None:
                     reason = "ffmpeg остановился (код %s)" % proc.returncode
                     break
@@ -742,6 +749,23 @@ class Recorder:
             pass
         return None
 
+    def _spot_sound_game(self):
+        """Игра в активном окне при записи всего монитора. Прежняя остаётся, пока на экране не появится другая:
+        переключился на Discord — звук игры всё равно на её дорожке."""
+        try:
+            names = lambda key: {n.strip().lower() for n in str(self.cfg[key] or "").replace(";", ",").split(",") if n.strip()}
+            found = self.detect_game(names("game_include"), names("game_exclude"))
+        except Exception:
+            return
+        exe = (found[0] if found else "").lower()
+        if not exe or exe == (self._sound_game or ""):
+            return
+        self._sound_game = exe
+        if self.update_audio():
+            self._log("игра на экране: %s — её звук на дорожке «Игра»" % exe)
+        else:   # на ходу не вышло — буфер не сбрасываем: игра попадёт на свою дорожку при следующем запуске захвата
+            self._log("игра на экране: %s — её звук на дорожку «Игра» попадёт после перезапуска захвата" % exe)
+
     def app_volumes(self):
         """{имя exe: громкость в процентах} из настроек."""
         try:
@@ -787,7 +811,8 @@ class Recorder:
         specific = self.cfg["audio_mode"] == "apps"
         default = 0.0 if specific else max(0, min(200, int(self.cfg["rec_volume_system"]))) / 100.0
         target = self.cfg["capture_target"]
-        game = (self._game_exe if target == "game" else self.cfg["window_exe"] if target == "window" else "") or ""
+        game = (self._game_exe if target == "game" else self.cfg["window_exe"] if target == "window"
+                else self._sound_game) or ""
         game = game.lower()
         own = os.path.basename(sys.executable).lower()
         gains = {k: (vol / 100.0 if on else 0.0) for k, (on, vol) in rows.items() if not k.startswith("@")}
@@ -807,7 +832,8 @@ class Recorder:
         mic = bool(self.cfg["mic"]) and self._degrade < 1
         mic_gain = max(0, min(200, int(self.cfg["rec_volume_mic"]))) / 100.0 if self.cfg["mic_on"] else 0.0
         plan = {"default": default, "gains": gains, "include_parent": include_parent, "mic": mic, "mic_gain": mic_gain,
-                "names": ["Всё вместе"], "mic_track": 0, "other_track": 0, "app_track": {}, "clean_mic": "", "clean_track": 0}
+                "names": ["Всё вместе"], "mic_track": 0, "other_track": 0, "app_track": {}, "clean_mic": "", "clean_track": 0,
+                "game": game, "game_track": 0}
         if self.cfg["separate_tracks"]:
             def add(name):
                 plan["names"].append(name)
@@ -818,13 +844,14 @@ class Recorder:
                 if clean:   # голос до эффекта Steal Your Voice — запасная дорожка, в общую не входит
                     plan["clean_mic"] = clean
                     plan["clean_track"] = add(CLEAN_VOICE)
-            # Дорожка игры есть всегда, когда записывается игра или окно, — даже пока игра не запущена
-            # или выключена: иначе набор дорожек менялся бы при входе в игру или нажатии выключателя,
-            # и буфер приходилось бы начинать заново. Выключенная программа просто молчит на своей дорожке.
-            if target in ("game", "window"):
-                index = add("Игра")
-                if game:
-                    plan["app_track"][game] = index
+            # Дорожка игры есть всегда — даже пока игра не запущена или выключена: иначе набор дорожек
+            # менялся бы при входе в игру или нажатии выключателя, и буфер приходилось бы начинать заново.
+            # Выключенная программа просто молчит на своей дорожке. При записи всего монитора игра — та,
+            # что была на экране (раньше её звук уходил в «Остальное», а в режиме «только отмеченные» пропадал).
+            index = add("Игра")
+            plan["game_track"] = index
+            if game:
+                plan["app_track"][game] = index
             menu_only = self.menu_only_apps()
             for exe in sorted(gains):
                 if (exe not in (game, own) and not exe.startswith("@") and exe not in menu_only
@@ -838,7 +865,9 @@ class Recorder:
 
     def _audio_fixed(self, plan):
         """То в настройках звука, что на ходу поменять нельзя (набор дорожек и источников)."""
-        return (tuple(plan["names"]), tuple(sorted(plan["app_track"].items())), plan["mic_track"], plan["other_track"],
+        # какая программа сейчас «Игра» — не в счёт: её движку сообщают на ходу (track / untrack)
+        apps = tuple(sorted((k, v) for k, v in plan["app_track"].items() if k != plan.get("game")))
+        return (tuple(plan["names"]), apps, plan["mic_track"], plan["other_track"],
                 plan["mic"], plan["include_parent"], bool(self.cfg["audio"]), self.cfg["mic"], plan["clean_mic"])
 
     def clean_mic(self):
@@ -866,12 +895,19 @@ class Recorder:
         lines = ["default %.2f" % plan["default"], "mic %.2f" % plan["mic_gain"]]
         lines += ["unset %s" % exe for exe in live["gains"] if exe not in plan["gains"]]
         lines += ["vol %.2f %s" % (gain, exe) for exe, gain in sorted(plan["gains"].items())]
+        old_game, new_game = live.get("game", ""), plan.get("game", "")
+        if old_game != new_game and plan.get("game_track"):
+            if old_game:
+                lines.append("untrack %s" % old_game)
+            if new_game:
+                lines.append("track %d %s" % (plan["game_track"], new_game))
         try:
             helper.stdin.write(("\n".join(lines) + "\n").encode("utf-8"))
             helper.stdin.flush()
         except (OSError, ValueError):
             return False
         live["gains"] = dict(plan["gains"])
+        live["game"] = plan.get("game", "")
         self._log("громкость записи изменена на ходу")
         return True
 
@@ -907,12 +943,15 @@ class Recorder:
                      "--vol-system", "%.2f" % plan["default"]]
             for exe, gain in sorted(plan["gains"].items()):   # своя громкость программ; 0 — в запись не идёт
                 args += ["--app-vol", "%s=%.2f" % (exe, gain)]
+            if plan["game_track"] and not plan["gains"] and not plan["app_track"]:
+                # звук — по программам с самого начала: игру, найденную позже, движок разложит на её дорожку на ходу
+                args += ["--app-vol", "@none=0.00"]
             if plan["include_parent"]:
                 args += ["--include-parent"]
             if plan["mic"]:
                 args += ["--mic", self.cfg["mic"], "--vol-mic", "%.2f" % plan["mic_gain"]]
-            live = {"fixed": self._audio_fixed(plan), "gains": dict(plan["gains"]),
-                    "per_app": bool(plan["gains"]) or bool(plan["app_track"])}
+            live = {"fixed": self._audio_fixed(plan), "gains": dict(plan["gains"]), "game": plan.get("game", ""),
+                    "per_app": bool(plan["gains"]) or bool(plan["app_track"]) or bool(plan["game_track"])}
             if len(tracks) > 1:   # отдельные дорожки
                 args += ["--tracks", str(len(tracks) - 1), "--track-mic", str(plan["mic_track"]),
                          "--track-other", str(plan["other_track"])]

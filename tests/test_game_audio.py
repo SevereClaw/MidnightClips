@@ -23,6 +23,38 @@ try:
     assert rec.audio_plan()["gains"]["calabiyau-win64-shipping.exe"] == 0.0, "выключенная игра должна молчать"
     cfg.update({"app_volumes": '{"@game": {"on": true, "vol": 40}}'})
     assert rec.audio_plan()["gains"]["calabiyau-win64-shipping.exe"] == 0.4
+
+    # весь монитор (так по умолчанию): дорожка «Игра» есть всегда, а игра на экране попадает на неё на ходу
+    class Stdin:
+        lines = []
+
+        def write(self, data):
+            self.lines += data.decode("utf-8").splitlines()
+
+        def flush(self):
+            pass
+
+    cfg.update({"capture_target": "monitor", "app_volumes": '{"discord.exe": {"on": true, "vol": 60}}'})
+    rec._game_exe = None
+    plan = rec.audio_plan()
+    assert "Игра" in plan["names"] and not plan["game"], plan
+    helper = type("Helper", (), {"poll": lambda self: None, "stdin": Stdin()})()
+    helper.mc_audio = {"fixed": rec._audio_fixed(plan), "gains": dict(plan["gains"]), "game": "", "per_app": True}
+    rec._proc = type("Proc", (), {"mc_helper": helper})()
+    rec.detect_game = lambda include, exclude: ("gmod.exe", 1)
+    rec._spot_sound_game()
+    game_track = plan["names"].index("Игра")
+    assert "track %d gmod.exe" % game_track in helper.stdin.lines, helper.stdin.lines
+    assert "vol 1.00 gmod.exe" in helper.stdin.lines, ("в режиме «только отмеченные» игра молчала", helper.stdin.lines)
+    plan = rec.audio_plan()
+    assert plan["app_track"]["gmod.exe"] == game_track and rec._audio_fixed(plan) == helper.mc_audio["fixed"], plan
+    helper.stdin.lines.clear()
+    rec.detect_game = lambda include, exclude: None   # переключился на рабочий стол — игра остаётся на дорожке
+    rec._spot_sound_game()
+    assert not helper.stdin.lines and rec._sound_game == "gmod.exe"
+    rec.detect_game = lambda include, exclude: ("hl2.exe", 2)
+    rec._spot_sound_game()
+    assert "untrack gmod.exe" in helper.stdin.lines and "track %d hl2.exe" % game_track in helper.stdin.lines, helper.stdin.lines
 finally:
     shutil.rmtree(tmp, ignore_errors=True)
 

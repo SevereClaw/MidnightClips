@@ -26,7 +26,8 @@ def server(count):
         request = json.loads(buf.raw[:n.value].decode("utf-8").strip())
         got.append(request)
         reply = {"ok": True, "connected": True, "muted": request.get("cmd") == "mute", "fx": False, "fxVoice": "ДЕМОН",
-                 "presets": ["ЧИСТЫЙ", "СТРИМ", "Гирсешен"], "active": request.get("name", "")}
+                 "presets": ["ЧИСТЫЙ", "СТРИМ", "Гирсешен"], "active": request.get("name", ""),
+                 "denoise": True, "gate": request.get("cmd") != "gate", "tone": True}
         data = (json.dumps(reply, ensure_ascii=False) + "\n").encode("utf-8")
         k32.WriteFile(ctypes.c_void_p(h), data, len(data), ctypes.byref(n), None)
         k32.FlushFileBuffers(ctypes.c_void_p(h))
@@ -40,7 +41,7 @@ if __name__ == "__main__":
         sys.exit(0)
     started = time.time()
     assert syv.call("state") is None and time.time() - started < 2, "без панели вызов должен сразу вернуть None"
-    worker = threading.Thread(target=server, args=(3,), daemon=True)
+    worker = threading.Thread(target=server, args=(4,), daemon=True)
     worker.start()
     time.sleep(0.3)
     link = syv.Link()
@@ -50,7 +51,9 @@ if __name__ == "__main__":
     assert reply and reply["active"] == "Гирсешен", reply
     reply = link.send("mute")
     assert reply and reply["muted"] is True, reply
+    reply = link.send("gate")   # шумодав — выключателем из меню Alt+Z
+    assert reply and reply["gate"] is False and link.state["gate"] is False, reply
     worker.join(5)
-    assert [g["cmd"] for g in got] == ["state", "preset", "mute"] and got[1]["temp"] is True, got
+    assert [g["cmd"] for g in got] == ["state", "preset", "mute", "gate"] and got[1]["temp"] is True, got
     print("запросы:", got)
     print("STEAL YOUR VOICE: OK")

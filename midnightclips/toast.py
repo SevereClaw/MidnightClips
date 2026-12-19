@@ -84,6 +84,7 @@ class Toast(threading.Thread):
         super().__init__(daemon=True, name="toast")
         self._queue = queue.Queue()
         self.errors = []      # для проверки: что пошло не так
+        self.polls = 0        # для проверки: поток окон жив и разбирает очередь
         self.ticks = 0        # сколько раз «тикнул» метроном
         self.tickle_on = False
         self.ready = threading.Event()
@@ -1023,11 +1024,25 @@ class Toast(threading.Thread):
             root.after(state["tick_ms"], tick)
 
         def poll():
+            self.polls += 1
+            try:
+                poll_items()
+            finally:   # что бы ни случилось с одним пунктом, очередь разбирается дальше
+                root.after(15, poll)   # часто: от нажатия клавиши до появления меню не должно быть заметной паузы
+
+        def poll_items():
             for _ in range(20):
                 try:
                     item = self._queue.get_nowait()
                 except queue.Empty:
                     break
+                try:
+                    poll_one(item)
+                except Exception as exc:
+                    self.errors.append("%s: %s" % (item[0], exc))
+
+        def poll_one(item):
+            if True:
                 if item[0] == "toast":
                     popup(item[1], item[2])
                 elif item[0] == "dot":
@@ -1051,7 +1066,6 @@ class Toast(threading.Thread):
                     guard(mouse_event)(*item[1:])
                 elif item[0] == "menu_key" and menu["key"] is not None:
                     guard(menu["key"])(SimpleNamespace(keysym=item[1], char=item[2]))
-            root.after(15, poll)   # часто: от нажатия клавиши до появления меню не должно быть заметной паузы
 
         # окна уведомления, точки записи и метронома — один раз, сразу при запуске (см. quiet_window)
         try:
