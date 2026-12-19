@@ -66,6 +66,29 @@ def main(storage="disk"):
     print("короткий клип (3 c): %.2f c" % short_dur)
     assert 2.0 <= short_dur <= 4.5, short_dur
     events[:] = [e for e in events if e[1] is not short]
+    # 1в) клип с продолжением: весь буфер (6 c) и ещё 10 c после нажатия; второе нажатие через 2 c — ещё 10 c от него.
+    # Итого ~18 c — больше, чем буфер держит обычно (~14 c): начало клипа должно дожить до сохранения.
+    n_before = len([1 for k, _ in events if k == "saved"])
+    t_press = time.time()
+    assert r.save_clip_after("Продолжение", 10)
+    time.sleep(2)
+    assert r.save_clip_after("Продолжение", 10)
+    waits = [p for k, p in events if k == "clip_wait"]
+    assert [w["more"] for w in waits] == [False, True] and waits[0]["seconds"] == 10, waits
+    while len([1 for k, _ in events if k == "saved"]) == n_before and time.time() - t_press < 30:
+        time.sleep(0.05)
+    took = time.time() - t_press
+    after = [p for k, p in events if k == "saved"][-1]
+    after_dur = float(probe(after["path"])["format"]["duration"])
+    print("клип с продолжением: сохранён через %.1f c после нажатия, длина %.2f c" % (took, after_dur))
+    assert 11.5 <= took <= 15, "сохранение не дождалось продолжения: %.1f c" % took
+    assert 16.5 <= after_dur <= 19.6, after_dur
+    for _ in range(40):   # «saved» приходит чуть раньше, чем поток отпускает буфер
+        if not r._after_holds:
+            break
+        time.sleep(0.05)
+    assert r._after_from is None and not r._after_holds
+    events[:] = [e for e in events if e[1] is not after and e[0] != "clip_wait"]
     # 2) обычная запись ~5 секунд
     time.sleep(4)
     assert r.start_recording("Запись теста")

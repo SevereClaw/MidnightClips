@@ -249,6 +249,11 @@
         <div class="row"><span>Ещё один короткий клип<small class="warn" id="warnClipB" hidden>Сочетание занято другой программой</small></span>
           <span class="row-buttons"><select data-key="clip_b_seconds" data-type="int"><option value="10">10 секунд</option><option value="15">15 секунд</option><option value="30">30 секунд</option><option value="60">1 минута</option><option value="120">2 минуты</option><option value="300">5 минут</option></select>
           <button class="hotkey" data-hotkey="hotkey_clip_b"></button></span></div>
+        <div class="row"><span>Клип с продолжением
+          <small>Сохраняет весь буфер до нажатия и дописывает ещё столько секунд после — например, реакцию друзей в Discord. Нажмёте ещё раз, пока ждёт, — допишет дольше</small>
+          <small class="warn" id="warnClipAfter" hidden>Сочетание занято другой программой</small></span>
+          <span class="row-buttons"><select data-key="clip_after_seconds" data-type="int"><option value="5">+5 секунд</option><option value="10">+10 секунд</option><option value="15">+15 секунд</option><option value="30">+30 секунд</option><option value="60">+1 минута</option></select>
+          <button class="hotkey" data-hotkey="hotkey_clip_after"></button></span></div>
         <div class="row"><span>Начать и остановить запись<small class="warn" id="warnRec" hidden>Сочетание занято другой программой</small></span>
           <button class="hotkey" data-hotkey="hotkey_record"></button></div>
         <div class="row"><span>Меню поверх игры
@@ -353,6 +358,9 @@
             <option value="0">Без предела</option><option value="5">5 ГБ</option><option value="10">10 ГБ</option><option value="20">20 ГБ</option>
             <option value="50">50 ГБ</option><option value="100">100 ГБ</option><option value="200">200 ГБ</option>
           </select></label>
+        <div class="row row-top" id="rowSpace" hidden><span>Место по играм
+          <small>Сколько занимают клипы каждой игры (и того, что смотрели). Можно удалить старые клипы одной игры — избранное останется, клипы уйдут в корзину</small></span>
+          <div class="space-list" id="spaceList"></div></div>
       </div>
 
       <div class="panel">
@@ -461,6 +469,7 @@
       </span>
       <span class="cgroup" role="group" aria-label="Ещё">
         <button class="cbtn" id="markAdd" title="Поставить отметку здесь (B). Q и E — к предыдущей и следующей отметке, правая кнопка по флажку — убрать">⚑ Отметка</button>
+        <button class="cbtn" id="markLoud" title="Отметить флажками места, где было громче всего — крики, смех (по звуковой волне). Q и E — к предыдущему и следующему, правая кнопка по флажку — убрать">📣 Громкие моменты</button>
         <button class="cbtn" id="cutSilence" title="Вырезать места, где 2 секунды и дольше тихо (по звуковой волне). Ctrl+Z — вернуть">Убрать тишину</button>
       </span>
       <span class="cgroup" role="group" aria-label="Отмена">

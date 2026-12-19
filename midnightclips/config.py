@@ -64,6 +64,8 @@ DEFAULTS = {
     "clip_a_seconds": 30,
     "hotkey_clip_b": "Alt+F7",  # ещё короче
     "clip_b_seconds": 15,
+    "hotkey_clip_after": "Alt+F11",  # клип с продолжением: весь буфер и ещё clip_after_seconds секунд после нажатия
+    "clip_after_seconds": 15,
     "hotkey_overlay": "Alt+Z",  # меню поверх игры
     "hotkey_marker": "Alt+F6",
     "syv_preset_record": "",

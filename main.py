@@ -322,6 +322,7 @@ class App:
                           lambda: self.save_clip(int(self.cfg["clip_a_seconds"])))
         self.hotkeys.bind("clip_b", self.cfg["hotkey_clip_b"] if clips else "",
                           lambda: self.save_clip(int(self.cfg["clip_b_seconds"])))
+        self.hotkeys.bind("clip_after", self.cfg["hotkey_clip_after"] if clips else "", self.save_clip_after)
         self.hotkeys.bind("marker", self.cfg["hotkey_marker"], self.add_marker)
         time.sleep(0.15)  # дать потоку клавиш применить изменения
         self.push("hotkeys", dict(self.hotkeys.status))
@@ -444,6 +445,10 @@ class App:
     def save_clip(self, seconds=None):
         """Сохранить клип: весь буфер или только последние seconds секунд."""
         self.recorder.save_clip(winutil.foreground_app(), seconds)
+
+    def save_clip_after(self):
+        """Клип с продолжением: весь буфер и ещё clip_after_seconds секунд после нажатия."""
+        self.recorder.save_clip_after(winutil.foreground_app(), int(self.cfg["clip_after_seconds"]))
 
     def toggle_record(self, title=None):
         """Начать или остановить запись. Если для записи выбран свой набор настроек,
@@ -1129,6 +1134,10 @@ class App:
             self.sound("error")
             if self.cfg["toast"]:
                 self.toast.show("Не получилось", payload.get("text", ""))
+        elif kind == "clip_wait" and self.cfg["toast"]:
+            self.toast.show("Пишу ещё %d с" % payload["seconds"] if payload.get("more") else
+                            "Клип сохранится через %d с" % payload["seconds"],
+                            "Нажмите ещё раз — допишу дольше")
         self.push(kind, payload)
 
     def on_move_event(self, kind, payload):
@@ -1192,7 +1201,8 @@ class Api:
     def set_settings(self, values):
         app = self._app
         changed = app.cfg.update(values or {})
-        if changed & {"hotkey_clip", "hotkey_record", "hotkey_overlay", "hotkey_clip_a", "hotkey_clip_b", "hotkey_marker", "buffer_enabled"}:
+        if changed & {"hotkey_clip", "hotkey_record", "hotkey_overlay", "hotkey_clip_a", "hotkey_clip_b", "hotkey_clip_after",
+                      "hotkey_marker", "buffer_enabled"}:
             app.bind_hotkeys()
         if changed & {"cleanup_days", "cleanup_gb", "clips_dir"}:
             threading.Thread(target=app.run_cleanup, daemon=True).start()

@@ -11,7 +11,7 @@ const demo = {
   settings: {
     clips_dir: "", clips_dir_resolved: "C:\\Users\\you\\Videos\\MidnightClips", buffer_enabled: true,
     buffer_seconds: 60, fps: 60, height: 0, bitrate_mbps: 12, monitor: 0, encoder: "auto", capture: "auto",
-    audio: true, mic: "", audio_offset_ms: 0, hotkey_clip: "Alt+F10", hotkey_record: "Alt+F9", hotkey_overlay: "Alt+Z", hotkey_marker: "Alt+F6", hotkey_clip_a: "Alt+F8", clip_a_seconds: 30, hotkey_clip_b: "Alt+F7", clip_b_seconds: 15,
+    audio: true, mic: "", audio_offset_ms: 0, hotkey_clip: "Alt+F10", hotkey_record: "Alt+F9", hotkey_overlay: "Alt+Z", hotkey_marker: "Alt+F6", hotkey_clip_a: "Alt+F8", clip_a_seconds: 30, hotkey_clip_b: "Alt+F7", clip_b_seconds: 15, hotkey_clip_after: "Alt+F11", clip_after_seconds: 15,
     folder_per_game: true, sound: true, toast: true, autostart: false, auto_update: true, discord_webhook: "https://discord.com/api/webhooks/1/demo", discord_channels: '[{"name": "клипы", "url": "https://discord.com/api/webhooks/1/demo"}, {"name": "мемы", "url": "https://discord.com/api/webhooks/2/demo"}]', discord_channel: "", discord_limit_mb: 10, cloud_mode: "big", cloud_service: "", cloud_endpoint: "https://0123abcd.r2.cloudflarestorage.com", cloud_bucket: "clips", cloud_key_id: "a1b2c3d4e5", cloud_secret: "demo-secret", cloud_region: "", cloud_public_url: "https://pub-demo.r2.dev", cleanup_days: 0, cleanup_gb: 0, capture_target: "game", window_exe: "p3r.exe", app_volumes: '{"discord.exe": {"on": true, "vol": 60}}', audio_mode: "apps", mic_on: true, separate_tracks: true, mic: "Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)", clean_voice: true, syv_mic_device: "Микрофон (Fifine K669)", game_include: "", game_exclude: "", cursor: true, preset_record: "Высокое качество", buffer_storage: "auto", rec_volume_system: 60, rec_volume_mic: 100, indicator: true, indicator_corner: "tl", sound_volume: 100, sound_saved: "C:\\Sounds\\velvet.mp3", sound_rec_on: "", sound_rec_off: "", sound_error: "",
   },
   clips: [
@@ -55,7 +55,8 @@ const demoApi = {
   set_settings: async (v) => Object.assign(demo.settings, v),
   get_options: async () => ({ monitors: ["Монитор 1 — 2560×1440 (основной)", "Монитор 2 — 1920×1080"], mics: ["Микрофон (USB Audio)"] }),
   list_clips: async () => demo.clips,
-  clip_wave: async () => ({ peaks: Array.from({ length: 800 }, (_, i) => Math.max(0, Math.min(1, 0.35 + 0.25 * Math.sin(i / 17) + (i % 97 < 6 ? 0.5 : 0) + Math.random() * 0.15))) }),
+  clip_wave: async () => ({ peaks: Array.from({ length: 800 }, (_, i) => Math.max(0, Math.min(1, 0.35 + 0.25 * Math.sin(i / 17) + (i % 97 < 6 ? 0.5 : 0)
+    + ((i > 230 && i < 262) || (i > 540 && i < 590) ? 0.4 : 0) + Math.random() * 0.15))) }),   // выстрелы и два места, где кричали
   get_thumb: async (path) => {
     const hue = (parseInt(path.slice(4), 10) * 67) % 360;
     const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='400' height='225'><rect width='400' height='225' fill='hsl(${hue},45%,28%)'/><circle cx='300' cy='70' r='90' fill='hsl(${hue + 40},60%,45%)'/><rect y='150' width='400' height='75' fill='hsl(${hue},40%,16%)'/></svg>`;
@@ -270,6 +271,7 @@ function applyHotkeyStatus(h) {
   $("warnRec").hidden = h.record !== false;
   $("warnClipA").hidden = h.clip_a !== false;
   $("warnClipB").hidden = h.clip_b !== false;
+  $("warnClipAfter").hidden = h.clip_after !== false;
   $("warnOverlay").hidden = h.overlay !== false;
   $("warnMarker").hidden = h.marker !== false;
 }
@@ -301,6 +303,10 @@ window.onBackendEvent = (kind, data) => {
   else if (kind === "move") showMove(data);
   else if (kind === "move_done") finishMove(data);
   else if (kind === "saving") $("btnClip").classList.add("is-busy");
+  else if (kind === "clip_wait") {   // клип с продолжением: до сохранения ещё несколько секунд
+    $("btnClip").classList.add("is-busy");
+    flash((data.more ? "Пишу ещё " : "Клип сохранится через ") + data.seconds + " с — нажмите ещё раз, чтобы дописать дольше", false);
+  }
   else if (kind === "saved") {
     $("btnClip").classList.remove("is-busy");
     flash(data.kind === "clip" ? "Клип сохранён" : "Запись сохранена");
@@ -329,6 +335,12 @@ function niceName(name) {   // для показа: файл не переиме
 }
 function clipName(clip) { return clip.title || niceName(clip.name); }   // «DyingLightGame_x64_rwdi …» → «Dying Light 2 …»
 function folderGame(clip) { return clip.game ? clip.game_title || niceGame(clip.game) : ""; }
+// К чему относится клип в фильтрах галереи и в «Месте по играм»: игра (по папке), а у записей рабочего стола
+// и браузера — что смотрели («ДжоДжо» вместо «firefox») или своя подпись.
+function topicOf(clip) {
+  const watched = clip.desk || clip.show ? clip.label || clip.show : "";
+  return watched || folderGame(clip) || clip.label || "";
+}
 function shownGame(clip) {   // игра на превью: что было на экране, а у старых клипов — папка игры
   if (clip.desk) return "";
   const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? folderGame(clip) : "";
@@ -427,7 +439,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
 }, { rootMargin: "200px" });
 
 function renderChips() {
-  const games = [...new Set(clips.map(folderGame).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
+  const games = [...new Set(clips.map(topicOf).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
   const tags = [...new Set(clips.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "ru"));
   const hasFav = clips.some((c) => c.favorite);
   const box = $("chips");
@@ -454,7 +466,7 @@ function renderClips() {
   const query = $("search").value.trim().toLowerCase();
   const grid = $("grid");
   grid.innerHTML = "";
-  const shown = clips.filter((c) => (!gameFilter || folderGame(c) === gameFilter)
+  const shown = clips.filter((c) => (!gameFilter || topicOf(c) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
     && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
       || (c.show || "").toLowerCase().includes(query) || (c.label || "").toLowerCase().includes(query)
@@ -675,7 +687,80 @@ async function loadClips() {
   clips = (await api.list_clips()) || [];
   renderChips();
   renderClips();
+  renderSpace();
   if ($("view-montage").classList.contains("is-active")) mvRenderBin();
+}
+
+// ---------------------------------------------------------------- место по играм (Настройки → Файлы)
+const SPACE_ROWS = 12;
+function spaceGroups() {
+  const groups = new Map();
+  clips.forEach((c) => {
+    const name = topicOf(c) || "Без игры";
+    const g = groups.get(name) || { name, size: 0, count: 0, clips: [] };
+    g.size += c.size || 0; g.count += 1; g.clips.push(c);
+    groups.set(name, g);
+  });
+  return [...groups.values()].sort((a, b) => b.size - a.size);
+}
+function renderSpace() {
+  const box = $("spaceList");
+  if (!box) return;
+  const groups = spaceGroups();
+  $("rowSpace").hidden = !groups.length;
+  box.innerHTML = "";
+  groups.slice(0, SPACE_ROWS).forEach((g) => {
+    const name = document.createElement("span");
+    name.className = "space-name";
+    name.textContent = g.name;
+    name.title = g.name;
+    const size = document.createElement("span");
+    size.className = "space-size";
+    size.textContent = fmtSize(g.size);
+    const count = document.createElement("small");
+    count.textContent = g.count + " " + plural(g.count, "клип", "клипа", "клипов");
+    size.appendChild(count);
+    const btn = document.createElement("button");
+    btn.className = "mini mini-quiet";
+    btn.textContent = "Удалить старые";
+    btn.title = "Отправить в корзину старые клипы «" + g.name + "» — избранное останется";
+    btn.onclick = () => deleteOldOf(g.name);
+    box.append(name, size, btn);
+  });
+  if (groups.length > SPACE_ROWS) {
+    const more = document.createElement("span");
+    more.className = "space-more";
+    const rest = groups.slice(SPACE_ROWS);
+    more.textContent = "И ещё " + rest.length + ": " + fmtSize(rest.reduce((sum, g) => sum + g.size, 0));
+    box.appendChild(more);
+  }
+}
+async function deleteOldOf(name) {
+  const group = spaceGroups().find((g) => g.name === name);
+  if (!group) return;
+  const answer = await ask({ title: "Старые клипы «" + name + "»",
+    text: "Старше скольких дней удалить? Избранное останется, клипы уйдут в корзину.", input: "30", okLabel: "Дальше" });
+  if (answer == null) return;
+  const days = parseInt(answer, 10);
+  if (!(days >= 0)) { flash("Нужно число дней, например 30", true); return; }
+  const edge = Date.now() / 1000 - days * 86400;
+  const old = group.clips.filter((c) => c.mtime < edge);
+  const doomed = old.filter((c) => !c.favorite && !c.recording);
+  const kept = old.length - doomed.length;
+  if (!doomed.length) {
+    flash(old.length ? "Все клипы «" + name + "» старше " + days + " дн. в избранном — удалять нечего"
+      : "Клипов «" + name + "» старше " + days + " дн. нет");
+    return;
+  }
+  const size = doomed.reduce((sum, c) => sum + c.size, 0);
+  const ok = await ask({ title: "Удалить старые клипы «" + name + "»?",
+    text: "В корзину уйдёт " + doomed.length + " " + plural(doomed.length, "клип", "клипа", "клипов") + " (" + fmtSize(size) + ")"
+      + (kept ? ". Избранные (" + kept + ") останутся." : "."),
+    okLabel: "Удалить" });
+  if (!ok) return;
+  const count = await api.delete_clips(doomed.map((c) => c.path));
+  flash("«" + name + "»: в корзину ушло клипов — " + count + " (" + fmtSize(size) + ")", count !== doomed.length);
+  loadClips();
 }
 
 // ---------------------------------------------------------------- просмотр и обрезка
@@ -891,7 +976,7 @@ function osd(text) {
   $("edOsd").textContent = text;
   $("edOsd").hidden = false;
   clearTimeout(osdTimer);
-  osdTimer = setTimeout(() => { $("edOsd").hidden = true; }, 800);
+  osdTimer = setTimeout(() => { $("edOsd").hidden = true; }, Math.max(800, text.length * 45));   // длинную подсказку — успеть прочитать
 }
 function drawPlayer() {
   const dur = video.duration || 0;
@@ -1715,6 +1800,52 @@ function quietSpans() {
   });
   return out.filter((q) => q.b - q.a > 0.3);
 }
+// ---------------------------------------------------------------- громкие моменты
+// По той же волне: места, где звук держится заметно громче обычного для этого клипа (на ~10 дБ) хотя бы около
+// секунды — крики, смех. Короткий выстрел или удар столько не держится. Флажок — чуть раньше, чтобы видеть, с чего началось.
+const LOUD_HOLD = 1.0, LOUD_GAP = 3.0, LOUD_LEAD = 1.5, LOUD_MAX = 10;
+function loudMoments() {
+  const dur = edDur();
+  if (!edWave || !edWave.length || !dur) return [];
+  const n = edWave.length, step = dur / n;
+  const heard = edWave.filter((v) => v > 0.05).sort((x, y) => x - y);
+  if (heard.length < n * 0.2) return [];   // почти тишина
+  const usual = heard[Math.floor(heard.length * 0.5)], top = heard[Math.floor(heard.length * 0.98)];
+  const thr = Math.min(0.97, Math.max(usual + 0.2, top - 0.08));   // 0.2 — около 10 дБ громче обычного
+  // В волне пик каждого столбика, а в долгой записи столбик почти секунда — один выстрел займёт его целиком.
+  // Поэтому громко должно быть хотя бы в двух столбиках из трёх подряд.
+  const win = Math.max(3, Math.round(LOUD_HOLD / step)), need = Math.max(2, Math.ceil(win / 2));
+  const hot = edWave.map((_, i) => {   // за краем клипа — тишина, иначе выстрел в первые полсекунды сошёл бы за крик
+    let over = 0;
+    for (let j = Math.max(0, i - (win >> 1)); j < Math.min(n, i - (win >> 1) + win); j++) if (edWave[j] >= thr) over++;
+    return over >= need;
+  });
+  const found = [];
+  let from = -1, score = 0;
+  hot.concat([false]).forEach((on, i) => {
+    if (on) { if (from < 0) { from = i; score = 0; } score += edWave[i] - thr + 0.01; return; }
+    if (from < 0) return;
+    const a = from * step, b = i * step, last = found[found.length - 1];
+    if (last && a - last.b < LOUD_GAP) { last.b = b; last.score += score; } else found.push({ a, b, score });
+    from = -1;
+  });
+  return found.sort((x, y) => y.score - x.score).slice(0, LOUD_MAX).sort((x, y) => x.a - y.a);
+}
+function markLoud() {
+  if (!edClip || !edDur()) return;
+  if (!edWave) { osd("Звуковая волна ещё не готова"); return; }
+  const loud = loudMoments();
+  const old = edClip.markers || [];
+  const fresh = loud.map((m) => Math.round(Math.max(0, m.a - LOUD_LEAD) * 100) / 100)
+    .filter((t) => !old.some((m) => Math.abs(m - t) < 2));
+  if (!loud.length) { osd("Громких моментов не нашлось"); return; }
+  if (!fresh.length) { osd("Громкие моменты уже отмечены — Q и E, чтобы перейти"); return; }
+  saveMarkers(old.concat(fresh));
+  osd("Громких моментов: " + fresh.length + " — E к следующему, правая кнопка по флажку — убрать");
+  if (video.paused) seekTo(fresh.find((t) => t > video.currentTime + 0.5) ?? fresh[0]);
+}
+$("markLoud").onclick = markLoud;
+
 function cutSilence() {
   if (!edWave) { osd("Звуковая волна ещё не готова"); return; }
   const quiet = quietSpans();

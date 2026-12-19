@@ -181,6 +181,10 @@ class Recorder:
         self._avoid_mux = False           # запись одним движком (без ffmpeg) здесь не работает
         self._mux_crashes = []
         self.markers = []                 # отметки «вот тут было круто» (время, time.time()) — в буфере и в записи
+        self._after_from = None           # клип с продолжением: когда нажали
+        self._after_until = 0.0           # … и до какого момента дописывать
+        self._after_holds = []            # нажатия, чьи клипы ещё не сохранены: буфер держит их начало
+        self._after_lock = threading.Lock()
         self.fps_real = None              # сколько кадров в секунду реально успевает записываться
         self.fps_target = 0
         self.slow = False                 # захват не успевает за выбранной частотой
@@ -257,6 +261,48 @@ class Recorder:
         threading.Thread(
             target=self._save_clip, args=(title, seconds), daemon=True, name="save-clip"
         ).start()
+
+    def save_clip_after(self, title="", after=15, before=None):
+        """Клип с продолжением: весь буфер до нажатия и ещё after секунд после — например, реакция друзей.
+        Нажали ещё раз, пока ждём, — допишется ещё after секунд от этого нажатия. False — сохранять нечего."""
+        if not self.cfg["buffer_enabled"]:
+            self.on_event("error", {"text": "Буфер повтора выключен — сохранять нечего."})
+            return False
+        if not self.is_running() or not self._segments():
+            self.on_event("error", {"text": "Захват ещё не запущен — в буфере пусто."})
+            return False
+        after = max(1, min(300, int(after)))
+        now = time.time()
+        with self._after_lock:
+            waiting = self._after_from is not None
+            self._after_until = now + after
+            if not waiting:
+                self._after_from = now
+                self._after_holds.append(now)
+        self.on_event("clip_wait", {"seconds": after, "more": waiting})
+        if not waiting:
+            before = int(before or self.cfg["buffer_seconds"])
+            threading.Thread(target=self._finish_after, args=(title, before), daemon=True, name="clip-after").start()
+        return True
+
+    def _finish_after(self, title, before):
+        start = self._after_from
+        try:
+            while True:
+                with self._after_lock:
+                    left = self._after_until - time.time()
+                    if left <= 0:   # длина и конец ожидания — разом: нажатие во время сохранения начнёт новый клип
+                        length = before + (time.time() - start)
+                        self._after_from = None
+                        break
+                time.sleep(min(0.25, max(0.01, left)))
+            self._save_clip(title, int(round(length)))
+        finally:
+            with self._after_lock:
+                if self._after_from == start:
+                    self._after_from = None
+                if start in self._after_holds:
+                    self._after_holds.remove(start)
 
     def add_marker(self):
         """Отметка в буфере и в идущей записи. False — отмечать нечего (захват не идёт)."""
@@ -1520,6 +1566,9 @@ class Recorder:
         try:
             segments = self._segments()
             keep = math.ceil(int(self.cfg["buffer_seconds"]) / SEGMENT) + 4
+            holds = list(self._after_holds)
+            if holds:   # клип с продолжением: начало должно дожить до сохранения
+                keep += math.ceil((max(self._after_until, time.time()) - min(holds)) / SEGMENT) + 2
             if not self.cfg["buffer_enabled"]:
                 keep = 4
             old = segments[:-keep]
