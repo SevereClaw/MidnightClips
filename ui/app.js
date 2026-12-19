@@ -75,6 +75,13 @@ const demoApi = {
   delete_clips: async (paths) => { demo.clips = demo.clips.filter((c) => !paths.includes(c.path)); return paths.length; },
   set_favorites: async (paths, v) => { demo.clips.forEach((c) => { if (paths.includes(c.path)) c.favorite = v; }); return paths.length; },
   set_tags: async (p, tags) => { demo.clips.find((c) => c.path === p).tags = tags; return true; },
+  set_label: async (p, text) => { demo.clips.find((c) => c.path === p).label = text; return true; },
+  rename_game: async (name, title) => {
+    demo.clips.forEach((c) => {
+      if (c.shown_game === name || c.game_title === name || (!c.shown_game && c.game === name)) Object.assign(c, { shown_game: title, game_title: title });
+    });
+    return true;
+  },
   cleanup_preview: async (days, gb) => ({ count: days || gb ? 3 : 0, bytes: 1.25e9 }),
   media_url: async () => window.DEMO_VIDEO || "",
   clip_tracks: async () => ["Всё вместе", "Микрофон", "Голос без эффекта", "Игра", "Discord", "Остальное"],
@@ -170,19 +177,24 @@ function fmtBuffer(sec) {
   return sec >= 60 ? "последние " + sec / 60 + " мин" : "последние " + sec + " с";
 }
 
-function ask({ title, text, input, okLabel }) {
+// check — подпись галочки под полем: тогда ответ — { value, checked }
+function ask({ title, text, input, okLabel, check }) {
   return new Promise((resolve) => {
     $("modalTitle").textContent = title;
     $("modalText").textContent = text || "";
     const field = $("modalInput");
     field.hidden = input == null;
     field.value = input || "";
+    $("modalCheckRow").hidden = !check;
+    $("modalCheckText").textContent = check || "";
+    $("modalCheck").checked = false;
     $("modalOk").textContent = okLabel || "Ок";
     $("modal").hidden = false;
     (input == null ? $("modalOk") : field).focus();
     if (input != null) field.select();
     const done = (value) => { $("modal").hidden = true; cleanup(); resolve(value); };
-    const onOk = () => done(input == null ? true : field.value.trim());
+    const onOk = () => done(input == null ? true
+      : check ? { value: field.value.trim(), checked: $("modalCheck").checked } : field.value.trim());
     const onCancel = () => done(null);
     const onKey = (e) => { if (e.key === "Enter") onOk(); if (e.key === "Escape") onCancel(); };
     function cleanup() {
@@ -322,16 +334,32 @@ function shownGame(clip) {   // игра на превью: что было на
   const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? folderGame(clip) : "";
   return niceGame(clip.shown_game) || folder;
 }
+const LABEL_HINT = "Нажмите, чтобы изменить подпись";
 function clipLabel(clip) {
   const game = shownGame(clip);
   const el = document.createElement("span");
   el.className = "badge badge-rec";
+  el.onclick = (e) => {
+    if (picked.size || e.ctrlKey || e.shiftKey) return;   // идёт выбор клипов — нажатие выбирает, как везде
+    e.stopPropagation();
+    editLabel(clip);
+  };
   if (game) {
-    el.textContent = game;
-    el.title = "Игра: " + game;
+    el.textContent = clip.label || game;
+    el.title = (clip.label ? "Своя подпись (игра: " + game + ")" : "Игра: " + game) + "\n" + LABEL_HINT;
     return el;
   }
-  if (!clip.desk && !clip.recording && !(clip.game && DESK_FOLDERS.includes(clip.game.toLowerCase()))) return null;
+  if (!clip.desk && !clip.recording && !(clip.game && DESK_FOLDERS.includes(clip.game.toLowerCase()))) {
+    if (clip.label) {   // программа не поняла, что на клипе, — а подпись вписали сами
+      el.textContent = clip.label;
+      el.title = "Своя подпись\n" + LABEL_HINT;
+    } else {            // подписи нет — «✎ подпись» видно при наведении
+      el.textContent = "✎ подпись";
+      el.classList.add("badge-ghost");
+      el.title = LABEL_HINT;
+    }
+    return el;
+  }
   const word = document.createElement("b");
   word.textContent = "запись";
   el.appendChild(word);
@@ -344,16 +372,42 @@ function clipLabel(clip) {
     el.appendChild(who);
     tips.push("В Discord со мной: " + people.join(", "));
   }
-  if (clip.show) {   // что смотрели в браузере или плеере — второй строкой под «запись · друзья»
+  const shown = clip.label || clip.show;
+  if (shown) {   // что смотрели в браузере или плеере (или своя подпись) — второй строкой под «запись · друзья»
     const show = document.createElement("span");
     show.className = "badge-show";
-    show.textContent = clip.show;
+    show.textContent = shown;
     el.appendChild(show);
     el.classList.add("has-show");
-    tips.unshift("На экране: " + clip.show);
+    tips.unshift((clip.label ? "Своя подпись: " : "На экране: ") + shown);
   }
-  if (tips.length) el.title = tips.join("\n");
+  tips.push(LABEL_HINT);
+  el.title = tips.join("\n");
   return el;
+}
+
+// Своя подпись на превью: название игры (можно сразу для всех клипов этой игры и новых)
+// или что было на экране — например, аниме. Пусто — как определила программа.
+async function editLabel(clip) {
+  const game = shownGame(clip);
+  const auto = game || clip.show || "";
+  const res = await ask({
+    title: "Подпись на превью",
+    text: game ? "Название игры. Пусто — как определила программа."
+      : "Что было на экране — например, название аниме. Пусто — как определила программа.",
+    input: clip.label || auto,
+    okLabel: "Сохранить",
+    check: game ? "Все клипы «" + game + "», и новые тоже" : "",
+  });
+  if (res == null) return;
+  const { value, checked } = typeof res === "object" ? res : { value: res, checked: false };
+  if (checked) {
+    await api.rename_game(game, value);
+    if (clip.label) await api.set_label(clip.path, "");
+  } else {
+    await api.set_label(clip.path, value === auto ? "" : value);
+  }
+  loadClips();
 }
 
 const thumbObserver = new IntersectionObserver((entries) => {
@@ -403,7 +457,8 @@ function renderClips() {
   const shown = clips.filter((c) => (!gameFilter || folderGame(c) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
     && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
-      || (c.show || "").toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
+      || (c.show || "").toLowerCase().includes(query) || (c.label || "").toLowerCase().includes(query)
+      || shownGame(c).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
   $("empty").hidden = clips.length > 0;
   shownClips = shown;
   shown.forEach((clip) => {
@@ -1284,7 +1339,7 @@ function editorTitle(clip) {
   // имя без даты: «gmod_win64 2026-12-17 08-11-46» → «Garry's Mod»; у «Клип …» и «Запись …» — само слово;
   // смотрели видео — его название («firefox …» → «ДжоДжо»)
   const stem = clipName(clip).replace(AUTO_NAME, "").replace(/\s*запись$/i, "").trim();
-  return game || clip.show || stem || (clip.recording ? "Запись" : "Клип");
+  return clip.label || game || clip.show || stem || (clip.recording ? "Запись" : "Клип");
 }
 
 // ---------------------------------------------------------------- звуковая волна на шкале

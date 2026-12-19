@@ -1543,6 +1543,14 @@ class Api:
     def set_tags(self, path, tags):
         return self._app.library.set_tags(path, tags)
 
+    def set_label(self, path, text):
+        """Своя подпись на превью одного клипа."""
+        return self._app.library.set_label(path, text)
+
+    def rename_game(self, name, title):
+        """Своё название игры для всех её клипов и новых тоже; пустое — как определила программа."""
+        return games.rename(str(name or "")[:80], str(title or ""))
+
     def cleanup_preview(self, days, gigabytes):
         """Сколько клипов уйдёт в корзину при таких настройках автоочистки."""
         try:

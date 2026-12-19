@@ -1,8 +1,9 @@
 """Как называть игры и то, что смотрели.
 
-Игры: вместо имени программы — настоящее название. Сначала свой список (gmod_win64 → Garry's Mod), потом
-названия, которые программа узнала сама из папки игры (Steam пишет название в appmanifest), и только потом —
-имя программы, приведённое в порядок: «DyingLightGame_x64_rwdi» → «Dying Light».
+Игры: вместо имени программы — настоящее название. Главное — название, которое вписал сам пользователь
+(«Все клипы этой игры» в подписи на превью). Дальше свой список (gmod_win64 → Garry's Mod), названия, которые
+программа узнала сама из папки игры (Steam пишет название в appmanifest), и только потом — имя программы,
+приведённое в порядок: «DyingLightGame_x64_rwdi» → «Dying Light».
 
 Браузер и видеоплееры: из заголовка окна — что смотрели, без «— Mozilla Firefox», «смотреть онлайн»
 и номера серии: «Смотреть ДжоДжо 3 серия онлайн — AnimeGO — Mozilla Firefox» → «ДжоДжо».
@@ -17,7 +18,8 @@ NAMES = [
     (re.compile(r"gmod", re.I), "Garry's Mod"),
 ]
 
-_learned = {}            # имя программы или папки клипов (в нижнем регистре) → название игры
+_learned = {}            # что узнала программа: имя программы или папки клипов (в нижнем регистре) → название
+_own = {}                # что вписал пользователь: прежнее название (в нижнем регистре) → своё; главнее узнанного
 _file = None             # где они хранятся: %APPDATA%\MidnightClips\games.json
 _lock = threading.Lock()
 
@@ -31,10 +33,31 @@ def load(folder):
             data = json.load(f)
     except (OSError, ValueError):
         data = {}
+    if not isinstance(data, dict):
+        data = {}
+    auto, own = data, {}
+    if isinstance(data.get("auto"), dict):   # {"auto": {...}, "own": {...}}; в 0.1.120 был просто {...}
+        auto, own = data["auto"], data.get("own") if isinstance(data.get("own"), dict) else {}
     with _lock:
         _learned.clear()
-        if isinstance(data, dict):
-            _learned.update({str(k).lower(): str(v) for k, v in data.items() if v})
+        _learned.update({str(k).lower(): str(v) for k, v in auto.items() if v and isinstance(v, str)})
+        _own.clear()
+        _own.update({str(k).lower(): str(v) for k, v in own.items() if v and isinstance(v, str)})
+
+
+def _save():
+    with _lock:
+        data = {"auto": dict(_learned), "own": dict(_own)}
+    if not _file:
+        return
+    try:
+        os.makedirs(os.path.dirname(_file), exist_ok=True)
+        tmp = _file + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=1)
+        os.replace(tmp, _file)
+    except OSError:
+        pass
 
 
 def _stem(name):
@@ -57,16 +80,24 @@ def learn(exe, title):
             return False
         for k in keys:
             _learned[k] = title
-        data = dict(_learned)
-    if _file:
-        try:
-            os.makedirs(os.path.dirname(_file), exist_ok=True)
-            tmp = _file + ".tmp"
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=1)
-            os.replace(tmp, _file)
-        except OSError:
-            pass
+    _save()
+    return True
+
+
+def rename(name, title):
+    """Своё название игры: все клипы, которые сейчас подписаны name, и новые — title.
+    Пустой title — снова как определила программа."""
+    key, title = _stem(name).lower(), clean_title(title)
+    if not key:
+        return False
+    with _lock:
+        if title:
+            _own[key] = title
+            _own[_folder_key(title)] = title   # новые клипы лягут в папку с этим названием
+        else:
+            for k in [k for k, v in _own.items() if k == key or v.lower() == key]:
+                del _own[k]
+    _save()
     return True
 
 
@@ -106,12 +137,13 @@ def nice_game(name):
     """Название игры по имени программы или папки: «gmod_win64» → «Garry's Mod»,
     «DyingLightGame_x64_rwdi» → «Dying Light 2» (если узнали из Steam) или «Dying Light»."""
     stem = _stem(name)
-    for pattern, nice in NAMES:
-        if pattern.search(stem):
-            return nice
     with _lock:
-        known = _learned.get(stem.lower())
-    return known or tidy(stem)
+        own, known = _own.get(stem.lower()), _learned.get(stem.lower())
+    if own:
+        return own
+    base = next((nice for pattern, nice in NAMES if pattern.search(stem)), None) or known or tidy(stem)
+    with _lock:   # своё название и для всего, что раньше так называлось: «Dying Light 2» → «DL2»
+        return _own.get(base.lower(), base)
 
 
 # имя, которое программа даёт клипу сама: «<программа> [запись ]2026-12-17 08-11-46»

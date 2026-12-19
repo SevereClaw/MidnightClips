@@ -15,8 +15,8 @@ NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
 MARKS_FILE = ".midnightclips.json"   # избранное и теги, лежит в папке клипов
 # что ещё хранится о клипе: отметки, фразы друзей, игра на экране («game») или рабочий стол («desk»),
-# что смотрели в браузере или плеере («show»), кто был в Discord
-EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "show", "people")
+# что смотрели в браузере или плеере («show»), кто был в Discord, своя подпись на превью («label»)
+EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "show", "people", "label")
 
 
 class Library:
@@ -140,6 +140,10 @@ class Library:
         return self._set_mark(path, game=str(summary.get("game") or "")[:60], desk=bool(summary.get("desk")),
                               show=str(summary.get("show") or "")[:60])
 
+    def set_label(self, path, text):
+        """Своя подпись на превью: название игры или что смотрели. Пусто — как определила программа."""
+        return self._set_mark(path, label=" ".join(str(text or "").split())[:60])
+
     def set_people(self, path, names):
         """Кто сидел со мной в голосовом канале Discord за время клипа — по порядку, без повторов."""
         clean = []
@@ -250,6 +254,7 @@ class Library:
                     "desk": bool(mark.get("desk")),           # часто был рабочий стол или Discord
                     "show": mark.get("show") or "",           # что смотрели в браузере или плеере
                     "people": list(mark.get("people") or []), # кто был со мной в Discord
+                    "label": mark.get("label") or "",         # своя подпись на превью
                     "path": path,
                     "name": os.path.splitext(name)[0],
                     "title": nice_clip_name(os.path.splitext(name)[0]),   # имя для показа: игра вместо имени программы

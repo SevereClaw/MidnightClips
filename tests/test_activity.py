@@ -45,6 +45,27 @@ def check_game_names(tmp):
     games.load(os.path.join(tmp, "data"))                                            # после перезапуска — так же
     assert games.nice_game("dyinglightgame_x64_rwdi") == "Dying Light: The Beast"
 
+    # своё название игры — для старых клипов, новых и папки; Steam его не перебивает; пусто — как было
+    assert games.rename("Dying Light: The Beast", "DL Зверь")
+    for name in ("DyingLightGame_x64_rwdi", "Dying Light: The Beast", "Dying Light The Beast", "DL Зверь"):
+        assert games.nice_game(name) == "DL Зверь", (name, games.nice_game(name))
+    assert games.nice_clip_name("DyingLightGame_x64_rwdi 2026-12-16 23-27-14") == "DL Зверь 2026-12-16 23-27-14"
+    games.learn("DyingLightGame_x64_rwdi.exe", "Dying Light: The Beast")             # программа снова узнала из Steam
+    games.load(os.path.join(tmp, "data"))
+    assert games.nice_game("DyingLightGame_x64_rwdi") == "DL Зверь"
+    assert games.rename("gmod_win64", "Гаррис мод") and games.nice_game("gmod_win64") == "Гаррис мод"
+    assert games.rename("DL Зверь", "")                                              # вернуть как было
+    assert games.nice_game("DyingLightGame_x64_rwdi") == "Dying Light: The Beast"
+    assert games.nice_game("gmod_win64") == "Гаррис мод"                             # другая игра не тронута
+    assert games.rename("Гаррис мод", "") and games.nice_game("gmod_win64") == "Garry's Mod"
+    old = os.path.join(tmp, "old")                                                   # файл из 0.1.120 — просто {...}
+    os.makedirs(old)
+    with open(os.path.join(old, "games.json"), "w", encoding="utf-8") as f:
+        f.write('{"dyinglightgame_x64_rwdi": "Dying Light 2"}')
+    games.load(old)
+    assert games.nice_game("DyingLightGame_x64_rwdi") == "Dying Light 2"
+    games.load(os.path.join(tmp, "data"))
+
 
 def check_show_titles():
     """Что смотрели: заголовок вкладки или видеофайла без браузера, сайта, «смотреть онлайн» и номера серии."""
@@ -130,6 +151,12 @@ def main():
     assert clips[dying]["shown_game"] == "Dying Light: The Beast", clips[dying]["shown_game"]
     assert clips[dying]["game_title"] == "Dying Light: The Beast" and clips[dying]["game"] == "DyingLightGame_x64_rwdi"
     assert clips[dying]["title"] == "Dying Light: The Beast 2026-12-16 23-27-14"
+    # своя подпись одного клипа: хранится отдельно от того, что определила программа; пусто — убрать
+    assert clips[desk]["label"] == ""
+    assert lib.set_label(desk, "  ДжоДжо   3 сезон ")
+    clips = {c["path"]: c for c in lib.list()}
+    assert clips[desk]["label"] == "ДжоДжо 3 сезон" and clips[desk]["show"] == "Невероятные приключения ДжоДжо"
+    assert lib.set_label(desk, "") and lib.marks_of(desk).get("label") is None
     lib.set_favorite(desk, True)                          # другие пометки не стирают подпись
     assert lib.marks_of(desk)["people"] == ["Вася", "Петя"]
     assert lib.marks_of(desk)["show"] == "Невероятные приключения ДжоДжо"
