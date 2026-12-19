@@ -745,11 +745,12 @@ async function deleteOldOf(name) {
   if (!(days >= 0)) { flash("Нужно число дней, например 30", true); return; }
   const edge = Date.now() / 1000 - days * 86400;
   const old = group.clips.filter((c) => c.mtime < edge);
-  const doomed = old.filter((c) => !c.favorite && !c.recording);
-  const kept = old.length - doomed.length;
+  const doomed = old.filter((c) => !c.favorite && !c.recording);   // идущую запись не трогаем
+  const kept = old.filter((c) => c.favorite).length;
   if (!doomed.length) {
-    flash(old.length ? "Все клипы «" + name + "» старше " + days + " дн. в избранном — удалять нечего"
-      : "Клипов «" + name + "» старше " + days + " дн. нет");
+    flash(!old.length ? "Клипов «" + name + "» старше " + days + " дн. нет"
+      : !kept ? "Запись «" + name + "» ещё идёт — удалять нечего"
+      : "Старые клипы «" + name + "» в избранном" + (kept < old.length ? " или ещё записываются" : "") + " — удалять нечего");
     return;
   }
   const size = doomed.reduce((sum, c) => sum + c.size, 0);
