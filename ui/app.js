@@ -78,6 +78,7 @@ const demoApi = {
   set_voices_off: async () => true,
   set_voices_vol: async () => true,
   clip_track_urls: async () => window.DEMO_TRACKS || [],
+  clip_track_fx: async (p, n) => (window.DEMO_TRACKS || [])[n - 1] || "",
   set_fullscreen: async (on) => on,
   clip_action: async (p, action, a, b, t, parts, channel) => demoJob(p, action, channel),
   send_clips: async (paths, channel) => paths.map((p) => ({ id: demoJob(p, "send", channel), path: p })),
@@ -718,7 +719,7 @@ function drawTrim() {
   // подпись группы уже «Сохранить» — на кнопке только что именно
   $("edTrim").textContent = segs.length > 1 ? "Склейку из " + segs.length + " " + plural(segs.length, "куска", "кусков", "кусков")
     : whole && pickedTracks() === null && friendsOff() ? (friendsMuted() ? "Без выключенных друзей" : "С громкостью друзей")
-    : whole && picked ? "С этими дорожками" : "Обрезку";
+    : whole && picked ? (voiceFx() ? "С эффектами голоса" : "С этими дорожками") : "Обрезку";
   $("edCompress").textContent = (segs.length > 1 ? "Склеить и сжать до " : "Сжать до ") + settings.discord_limit_mb + " МБ";
   const gifLong = keptLength() > 30;   // GIF — только для коротких моментов
   $("edGif").disabled = edBusy || gifLong;
@@ -1107,13 +1108,107 @@ function renderFriends() {
 const CLEAN_VOICE = "Голос без эффекта";
 function trackVol(b) { return b.vol ? parseFloat(b.vol.value) : 1; }
 function pickedTracks() {
-  // как есть (общая дорожка) — все обычные дорожки включены на 100%, а запасной голос без эффекта выключен
-  if (!edTracks.length || edTracks.every((b) => b.checked === !b.dataset.spare && (!b.checked || trackVol(b) === 1))) return null;
-  // дорожка с громкостью не 100% уходит как [номер, громкость]
+  const fx = voiceFx();
+  // как есть (общая дорожка) — все обычные дорожки включены на 100%, запасной голос без эффекта выключен, эффектов голоса нет
+  if (!edTracks.length || (!fx && edTracks.every((b) => b.checked === !b.dataset.spare && (!b.checked || trackVol(b) === 1)))) return null;
+  // дорожка с громкостью не 100% уходит как [номер, громкость], голос с эффектами — [номер, громкость, эффекты]
   return edTracks.filter((b) => b.checked).map((b) => {
     const n = parseInt(b.dataset.track, 10), v = trackVol(b);
+    if (fx && isVoiceTrack(b)) return [n, v, fx];
     return v === 1 ? n : [n, v];
   });
+}
+
+// ---------------------------------------------------------------- эффекты голоса: ИИ-шумодав, компрессор, тембр
+// Как у микрофона в Steal Your Voice, но для уже записанного клипа: на дорожки «Микрофон» и «Голос без эффекта».
+// Слышно сразу в просмотре (дорожка с эффектами готовится в фоне) и так же — в сохранённом клипе.
+const VOICE_FX = [
+  { key: "denoise", name: "ИИ-шумодав", min: 0, max: 100, step: 5, def: 100,
+    text: (v) => v + "%", hint: "Нейросеть убирает клавиатуру, вентилятор и гул даже под голосом. 100% — убрать всё, 60–80% — голос естественнее" },
+  { key: "comp", name: "Компрессор", min: 0.5, max: 10, step: 0.5, def: 4,
+    text: (v) => (v <= 3 ? "мягко " : v <= 6 ? "средне " : "сильно ") + v, hint: "Выравнивает громкость: тихое громче, крик тише" },
+  { key: "tone", name: "Тембр", min: -5, max: 5, step: 0.5, def: 1.5,
+    text: (v) => (v < 0 ? "теплее " : v > 0 ? "ярче " : "ровно ") + (v > 0 ? "+" : "") + v, hint: "Влево — теплее и глуше, вправо — ярче и разборчивее" },
+];
+const edFx = {};   // key: {on, box, range}
+function isVoiceTrack(b) { return b.dataset.name === "Микрофон" || b.dataset.name === CLEAN_VOICE; }
+function voiceFx() {
+  if (!edTracks.some(isVoiceTrack)) return null;
+  const out = { denoise: 0, comp: 0, tone: 0 };
+  let any = false;
+  VOICE_FX.forEach((f) => {
+    const c = edFx[f.key];
+    if (!c || !c.box.checked) return;
+    const v = parseFloat(c.range.value);
+    out[f.key] = f.key === "denoise" ? v / 100 : v;
+    any = any || Math.abs(out[f.key]) >= 0.01;
+  });
+  return any ? out : null;
+}
+function renderVoiceFx() {
+  const list = $("edFxList");
+  list.innerHTML = "";
+  const has = edTracks.some(isVoiceTrack);
+  $("edVoiceFx").hidden = !has;
+  if (!has) return;
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("mc_voice_fx") || "{}"); } catch (e) { saved = {}; }
+  VOICE_FX.forEach((f) => {
+    const label = document.createElement("label");
+    const box = document.createElement("input");
+    box.type = "checkbox"; box.checked = false; box.tabIndex = -1;   // каждый клип — без эффектов, пока не включишь
+    label.append(box, document.createTextNode(f.name));
+    label.title = f.hint;
+    const range = document.createElement("input");
+    range.type = "range"; range.className = "tvol"; range.min = String(f.min); range.max = String(f.max); range.step = String(f.step); range.tabIndex = -1;
+    range.value = String(saved[f.key] != null ? saved[f.key] : f.def);
+    range.setAttribute("aria-label", f.name);
+    const pct = document.createElement("em");
+    pct.className = "tvol-pct fx-val";
+    const show = () => { pct.textContent = box.checked ? f.text(parseFloat(range.value)) : "выкл"; range.title = f.name + ": " + f.text(parseFloat(range.value)) + ". " + f.hint; };
+    show();
+    const changed = () => {
+      show();
+      saved[f.key] = parseFloat(range.value);
+      try { localStorage.setItem("mc_voice_fx", JSON.stringify(saved)); } catch (e) { /* без памяти — не страшно */ }
+      drawTrim(); applyTracks(); previewVoiceFx(); $("edStage").focus();
+    };
+    box.onchange = changed;
+    range.oninput = show;
+    range.onchange = () => { box.checked = true; changed(); };   // двинул ползунок — значит, нужен
+    range.ondblclick = () => { range.value = String(f.def); box.checked = true; changed(); };
+    edFx[f.key] = { box, range };
+    const item = document.createElement("span");
+    item.className = "track-item";
+    item.append(label, range, pct);
+    list.appendChild(item);
+  });
+  $("edFxNote").hidden = true;
+}
+let fxTimer = null, fxSerial = 0;
+function previewVoiceFx() {
+  clearTimeout(fxTimer);
+  fxTimer = setTimeout(async () => {
+    const clip = edClip, serial = ++fxSerial, fx = voiceFx(), note = $("edFxNote");
+    if (!clip || !edAudio.length || edAudio.length !== edTracks.length) {
+      note.hidden = !fx;
+      note.textContent = "Эффекты голоса применятся в сохранённом клипе";
+      return;
+    }
+    const jobs = edTracks.map((b, i) => [b, edAudio[i]]).filter(([b]) => isVoiceTrack(b));
+    if (fx) { note.hidden = false; note.textContent = "Готовлю голос с эффектами — минутку…"; }
+    let failed = false;
+    for (const [b, a] of jobs) {
+      const url = fx ? await api.clip_track_fx(clip.path, parseInt(b.dataset.track, 10), fx) : a.dataset.orig;
+      if (serial !== fxSerial || edClip !== clip) return;   // пока готовили, эффекты поменяли
+      if (!url) { failed = true; continue; }
+      if (a.src !== url) { a.src = url; a.fixedAt = 0; }
+    }
+    syncAudio(true);
+    note.hidden = !fx;
+    note.textContent = failed ? "Голос с эффектами не подготовился для просмотра — в сохранённом клипе эффекты всё равно будут"
+      : "Голос слышно с эффектами — так он и сохранится";
+  }, 450);
 }
 // Отдельные дорожки играют рядом с видео: слышно только включённые — так же, как будет в сохранённом клипе.
 let edAudio = [];      // по одному <audio> на каждую отдельную дорожку
@@ -1240,6 +1335,7 @@ async function openEditor(clip, quiet) {
   dropAudio();
   $("edTracks").hidden = true;
   $("edOneTrack").hidden = true;
+  $("edVoiceFx").hidden = true;
   renderFriends();
   video.autoplay = !quiet;   // открыли клип — он сразу играет
   video.src = await api.media_url(clip.path);
@@ -1255,6 +1351,7 @@ async function openEditor(clip, quiet) {
     const box = document.createElement("input");
     const spare = name === CLEAN_VOICE;   // голос без эффекта — запаска: в «Всё вместе» его нет, включается вместо «Микрофона»
     box.type = "checkbox"; box.checked = !spare; box.dataset.track = String(i + 1); box.dataset.spare = spare ? "1" : ""; box.tabIndex = -1;
+    box.dataset.name = name;
     if (spare) label.title = "Голос до эффекта Steal Your Voice, прямо с микрофона. Выключите «Микрофон» и включите эту — в клипе будет обычный голос";
     box.onchange = () => { drawTrim(); applyTracks(); };
     label.append(box, document.createTextNode(name));
@@ -1281,13 +1378,15 @@ async function openEditor(clip, quiet) {
     edTracks.push(box);
   });
   $("edTracks").hidden = false;
+  renderVoiceFx();
   edDiscord = names.indexOf("Discord", 1) - 1;
   renderFriends();
   drawTrim();
   const urls = (await api.clip_track_urls(clip.path)) || [];
   if (edClip !== clip || urls.length !== edTracks.length) return;
-  edAudio = urls.map((url) => { const a = new Audio(); a.preload = "auto"; a.src = url; return a; });
+  edAudio = urls.map((url) => { const a = new Audio(); a.preload = "auto"; a.src = url; a.dataset.orig = url; return a; });
   applyTracks();
+  if (voiceFx()) previewVoiceFx();
 }
 // У клипа одна общая дорожка: игру не отделить от голоса. Объясняем почему и включаем отдельные дорожки для новых клипов.
 function showOneTrack(count) {

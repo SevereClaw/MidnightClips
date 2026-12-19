@@ -12,6 +12,7 @@ import urllib.request
 import uuid
 
 from . import APP_NAME, __version__, cloud
+from .config import resource_dir
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 WEBHOOK_RE = re.compile(r"^https://(?:[a-z]+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+", re.I)
@@ -235,9 +236,59 @@ def extra_tracks(names):
     return {i for i, name in enumerate(names) if i > 0 and name == CLEAN_VOICE}
 
 
+# ИИ-шумодав для голоса в клипе: модель RNNoise (см. assets/voice.rnnn.txt). ffmpeg запускается в папке
+# работ — туда модель и копируется под коротким именем: путь с «C:» в описании фильтров пришлось бы экранировать.
+VOICE_MODEL = "mc_voice.rnnn"
+
+
+def voice_model_source():
+    return os.path.join(resource_dir(), "assets", "voice.rnnn")
+
+
+def put_voice_model(folder):
+    """Положить модель шумодава в папку, где запускается ffmpeg."""
+    dst = os.path.join(folder, VOICE_MODEL)
+    if not os.path.isfile(dst):
+        os.makedirs(folder, exist_ok=True)
+        with open(voice_model_source(), "rb") as src, open(dst + ".part", "wb") as out:
+            out.write(src.read())
+        os.replace(dst + ".part", dst)
+
+
+def clean_fx(fx):
+    """Эффекты голоса из интерфейса: denoise 0..1 (сила ИИ-шумодава), comp 0..10 (компрессор), tone -5..5
+    (тембр: минус — теплее, плюс — ярче). Всё по нулям или мусор — None."""
+    if not isinstance(fx, dict):
+        return None
+    try:
+        out = {"denoise": round(max(0.0, min(1.0, float(fx.get("denoise") or 0))), 2),
+               "comp": round(max(0.0, min(10.0, float(fx.get("comp") or 0))), 1),
+               "tone": round(max(-5.0, min(5.0, float(fx.get("tone") or 0))), 1)}
+    except (TypeError, ValueError):
+        return None
+    return out if any(abs(v) >= 0.01 for v in out.values()) else None
+
+
+def fx_filter(fx):
+    """Цепочка ffmpeg для эффектов голоса: шумодав → тембр → компрессор (как у микрофона в Steal Your Voice)."""
+    fx = clean_fx(fx)
+    if not fx:
+        return ""
+    parts = []
+    if fx["denoise"] >= 0.01:
+        parts.append("arnndn=m=%s:mix=%.2f" % (VOICE_MODEL, fx["denoise"]))
+    if abs(fx["tone"]) >= 0.01:   # теплее — больше низа и меньше верха, ярче — наоборот
+        parts.append("bass=g=%.1f:f=180,treble=g=%.1f:f=3500" % (-fx["tone"] * 1.2, fx["tone"] * 1.6))
+    if fx["comp"] >= 0.01:   # 0–10, как ручка компрессора в Voicemeeter: сильнее — ниже порог и больше сжатие
+        c = fx["comp"]
+        parts.append("acompressor=threshold=%.4f:ratio=%.1f:attack=8:release=120:makeup=%.3f" % (
+            10 ** ((-8 - c * 2.2) / 20.0), 1 + c * 0.8, 10 ** (c * 0.9 / 20.0)))
+    return ",".join(parts)
+
+
 def clean_tracks(tracks):
-    """Выбор дорожек из интерфейса: номер дорожки или [номер, громкость 0..2]. Мусор отбрасывается.
-    None — звук как есть."""
+    """Выбор дорожек из интерфейса: номер дорожки, [номер, громкость 0..2] или [номер, громкость, эффекты голоса].
+    Мусор отбрасывается. None — звук как есть."""
     if tracks is None:
         return None
     out = []
@@ -245,7 +296,8 @@ def clean_tracks(tracks):
         try:
             if isinstance(t, (list, tuple)):
                 n, v = int(t[0]), max(0.0, min(2.0, float(t[1])))
-                out.append(n if abs(v - 1) < 0.001 else [n, round(v, 3)])
+                fx = clean_fx(t[2]) if len(t) > 2 else None
+                out.append([n, round(v, 3), fx] if fx else n if abs(v - 1) < 0.001 else [n, round(v, 3)])
             else:
                 out.append(int(t))
         except (TypeError, ValueError, IndexError):
@@ -254,13 +306,40 @@ def clean_tracks(tracks):
 
 
 def pick_tracks(tracks, total):
-    """(номера выбранных дорожек по порядку, {дорожка: громкость} — только там, где она не 100%)."""
-    vols = {}
+    """(номера выбранных дорожек по порядку, {дорожка: фильтр ffmpeg} — только там, где звук меняется:
+    громкость не 100% или эффекты голоса)."""
+    chains = {}
     for t in clean_tracks(tracks) or []:
-        n, v = (t[0], t[1]) if isinstance(t, list) else (t, 1.0)
+        n, v, fx = (t + [None])[:3] if isinstance(t, list) else (t, 1.0, None)
         if 1 <= n < total:
-            vols[n] = v
-    return sorted(vols), {n: v for n, v in vols.items() if abs(v - 1) >= 0.001}
+            chains[n] = ",".join(p for p in (fx_filter(fx), vol_filter(v)) if p)
+    return sorted(chains), {n: f for n, f in chains.items() if f}
+
+
+def tracks_need_model(tracks):
+    return any(isinstance(t, list) and len(t) > 2 and t[2] and t[2].get("denoise", 0) >= 0.01
+               for t in clean_tracks(tracks) or [])
+
+
+def fx_track(ffmpeg, src, cache_dir, fx):
+    """Дорожка голоса с эффектами — файлом, для просмотра в окне клипа. Готовая берётся из кэша."""
+    chain = fx_filter(fx)
+    if not chain:
+        return src
+    stat = os.stat(src)
+    key = hashlib.sha1(("%s|%d|%s" % (src, stat.st_mtime_ns, chain)).encode("utf-8")).hexdigest()[:16]
+    out = os.path.join(cache_dir, "fx_%s.m4a" % key)
+    if os.path.isfile(out) and os.path.getsize(out) > 0:
+        return out
+    if "arnndn" in chain:
+        put_voice_model(cache_dir)
+    done = subprocess.run([ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-i", src, "-vn", "-af", chain,
+                           "-c:a", "aac", "-b:a", "160k", "-movflags", "+faststart", "-f", "mp4", out + ".part"],
+                          stdin=subprocess.DEVNULL, capture_output=True, timeout=600, creationflags=NO_WINDOW, cwd=cache_dir)
+    if done.returncode != 0:
+        raise Fail("Эффекты голоса не получились: %s" % done.stderr.decode("utf-8", "replace").strip()[-300:])
+    os.replace(out + ".part", out)
+    return out
 
 
 def track_chain(*parts):
@@ -284,7 +363,7 @@ def audio_choice(tracks, total, gate=None, offset=0.0, extra=()):
         picked, vols = pick_tracks(tracks, total)
     if (gate or vols) and total >= 2:
         chosen = full if tracks is None else picked
-        filters = {t: track_chain(gate_filter((gate or {}).get(t) or (gate or {}).get(str(t)), offset), vol_filter(vols.get(t)))
+        filters = {t: track_chain(gate_filter((gate or {}).get(t) or (gate or {}).get(str(t)), offset), vols.get(t, ""))
                    for t in chosen}
         if chosen and any(f != "anull" for f in filters.values()):
             # общий звук собирается заново из отдельных дорожек — в нём Discord уже приглушён где нужно,
@@ -630,7 +709,7 @@ class ClipTools:
             gates = {}
             if (gate or vols) and n >= 2:   # друзья из Discord выключены или у дорожек своя громкость: собираем звук заново
                 every = chosen if chosen is not None else full
-                gates = {t: track_chain(gate_filter(gate.get(t) or gate.get(str(t)), a), vol_filter(vols.get(t))) for t in every}
+                gates = {t: track_chain(gate_filter(gate.get(t) or gate.get(str(t)), a), vols.get(t, "")) for t in every}
                 gates = {t: f for t, f in gates.items() if f != "anull"}
                 if gates:
                     chosen = every
@@ -871,6 +950,8 @@ class ClipTools:
         """Запустить ffmpeg и передавать ход работы в интерфейс."""
         cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostats", "-y",
                "-progress", "pipe:1"] + args
+        if any(VOICE_MODEL in str(a) for a in args):   # ИИ-шумодав голоса: модель — рядом, в папке запуска
+            put_voice_model(self.tmp_dir)
         err_path = os.path.join(self.tmp_dir, "tools_err.log")
         with open(err_path, "w", encoding="utf-8", errors="replace") as err:
             proc = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=err,

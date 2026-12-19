@@ -86,6 +86,10 @@ jobs:
         run: python tests/test_gif_voices.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить эффекты голоса в окне клипа (ИИ-шумодав, компрессор, тембр)
+        run: python tests/test_voice_fx.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить окна поверх экрана
         run: python tests/test_overlay_win.py
         env:

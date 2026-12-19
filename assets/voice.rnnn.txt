@@ -1,0 +1,3 @@
+voice.rnnn — модель ИИ-шумодава (RNNoise) для фильтра ffmpeg arnndn: «beguiling-drafter» (голос на фоне шумов записи)
+из https://github.com/GregorR/rnnoise-models (beguiling-drafter-2018-08-30/bd.rnnn).
+По словам авторов, модели не являются творческой работой и не охраняются авторским правом.

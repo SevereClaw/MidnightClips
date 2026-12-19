@@ -3,6 +3,7 @@ import json
 import os
 import shutil
 import sys
+import subprocess
 import threading
 import time
 
@@ -1353,6 +1354,20 @@ class Api:
             return []
         files = clip_tools.split_tracks(self._app.ffmpeg, path, os.path.join(cache_dir(), "tracks"))
         return [self._app.media.allow(f) for f in files]
+
+    def clip_track_fx(self, path, track, fx):
+        """Адрес дорожки голоса с эффектами (ИИ-шумодав, компрессор, тембр) — послушать в окне клипа до сохранения.
+        Пустая строка — не получилось; без эффектов — исходная дорожка."""
+        if not (self._app.library.inside(path) and os.path.isfile(path) and self._app.ffmpeg):
+            return ""
+        folder = os.path.join(cache_dir(), "tracks")
+        files = clip_tools.split_tracks(self._app.ffmpeg, path, folder)
+        try:
+            src = files[int(track) - 1]
+            return self._app.media.allow(clip_tools.fx_track(self._app.ffmpeg, src, folder, fx))
+        except (IndexError, TypeError, ValueError, OSError, subprocess.SubprocessError, clip_tools.Fail) as exc:
+            self._app.recorder._log("эффекты голоса для просмотра: %s" % exc)
+            return ""
 
     def clip_action(self, path, action, start=None, end=None, tracks=None, segments=None, channel=None, crop=None):
         """action: trim — сохранить обрезку, compress — сжать под лимит, send — отправить в Discord,

@@ -775,6 +775,8 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .ed-sound input[type="checkbox"]::after { width: 12px; height: 12px; top: 2px; left: 2px; }
 .ed-sound input[type="checkbox"]:checked::after { left: 16px; }
 .ed-sound .tvol { width: 70px; }
+.ed-sound .tvol-pct.fx-val { width: 76px; text-align: left; white-space: nowrap; }
+.ed-sound .track-item:has(input[type="checkbox"]:not(:checked)) .fx-val { color: #888; }
 .ed-sound .one-track-text { font-size: 13px; flex: 1 1 260px; }
 .ed-sound #edTracksOn { flex: none; }
 .ed-sound .tvol:disabled { opacity: .35; cursor: default; }
