@@ -12,7 +12,7 @@ const demo = {
     clips_dir: "", clips_dir_resolved: "C:\\Users\\you\\Videos\\MidnightClips", buffer_enabled: true,
     buffer_seconds: 60, fps: 60, height: 0, bitrate_mbps: 12, monitor: 0, encoder: "auto", capture: "auto",
     audio: true, mic: "", audio_offset_ms: 0, hotkey_clip: "Alt+F10", hotkey_record: "Alt+F9", hotkey_overlay: "Alt+Z", hotkey_marker: "Alt+F6", hotkey_clip_a: "Alt+F8", clip_a_seconds: 30, hotkey_clip_b: "Alt+F7", clip_b_seconds: 15,
-    folder_per_game: true, sound: true, toast: true, autostart: false, auto_update: true, discord_webhook: "https://discord.com/api/webhooks/1/demo", discord_channels: '[{"name": "клипы", "url": "https://discord.com/api/webhooks/1/demo"}, {"name": "мемы", "url": "https://discord.com/api/webhooks/2/demo"}]', discord_channel: "", discord_limit_mb: 10, cloud_mode: "big", cloud_endpoint: "https://0123abcd.r2.cloudflarestorage.com", cloud_bucket: "clips", cloud_key_id: "a1b2c3d4e5", cloud_secret: "demo-secret", cloud_region: "", cloud_public_url: "https://pub-demo.r2.dev", cleanup_days: 0, cleanup_gb: 0, capture_target: "game", window_exe: "p3r.exe", app_volumes: '{"discord.exe": {"on": true, "vol": 60}}', audio_mode: "apps", mic_on: true, separate_tracks: true, mic: "Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)", clean_voice: true, syv_mic_device: "Микрофон (Fifine K669)", game_include: "", game_exclude: "", cursor: true, preset_record: "Высокое качество", buffer_storage: "auto", rec_volume_system: 60, rec_volume_mic: 100, indicator: true, indicator_corner: "tl", sound_volume: 100, sound_saved: "C:\\Sounds\\velvet.mp3", sound_rec_on: "", sound_rec_off: "", sound_error: "",
+    folder_per_game: true, sound: true, toast: true, autostart: false, auto_update: true, discord_webhook: "https://discord.com/api/webhooks/1/demo", discord_channels: '[{"name": "клипы", "url": "https://discord.com/api/webhooks/1/demo"}, {"name": "мемы", "url": "https://discord.com/api/webhooks/2/demo"}]', discord_channel: "", discord_limit_mb: 10, cloud_mode: "big", cloud_service: "", cloud_endpoint: "https://0123abcd.r2.cloudflarestorage.com", cloud_bucket: "clips", cloud_key_id: "a1b2c3d4e5", cloud_secret: "demo-secret", cloud_region: "", cloud_public_url: "https://pub-demo.r2.dev", cleanup_days: 0, cleanup_gb: 0, capture_target: "game", window_exe: "p3r.exe", app_volumes: '{"discord.exe": {"on": true, "vol": 60}}', audio_mode: "apps", mic_on: true, separate_tracks: true, mic: "Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)", clean_voice: true, syv_mic_device: "Микрофон (Fifine K669)", game_include: "", game_exclude: "", cursor: true, preset_record: "Высокое качество", buffer_storage: "auto", rec_volume_system: 60, rec_volume_mic: 100, indicator: true, indicator_corner: "tl", sound_volume: 100, sound_saved: "C:\\Sounds\\velvet.mp3", sound_rec_on: "", sound_rec_off: "", sound_error: "",
   },
   clips: [
     ["P3R 2026-11-12 21-40-03", "P3R", 60, 88e6, 0], ["P3R 2026-11-12 21-12-47", "P3R", 60, 91e6, 0],
@@ -1737,7 +1737,7 @@ function cutSilence() {
 $("cutSilence").onclick = cutSilence;
 $("edCompress").onclick = () => runAction("compress");
 $("edSend").onclick = () => runAction("send");
-$("edLink").onclick = () => runAction("link");
+$("edLink").onclick = async () => { if (await linkReady()) runAction("link"); };
 
 // ---------------------------------------------------------------- Discord: каналы и отправка в фоне
 // Каждая отправка встаёт в очередь и идёт сама: окно клипа свободно, можно сразу открыть и кинуть следующий.
@@ -2601,9 +2601,7 @@ function applySettings(s) {
   if (s.moving) $("moveBox").hidden = false;
   $("edCompress").textContent = "Сжать до " + s.discord_limit_mb + " МБ";
   renderChannels();
-  const cloudReady = ["cloud_endpoint", "cloud_bucket", "cloud_key_id", "cloud_secret", "cloud_public_url"].every((k) => (s[k] || "").trim());
-  $("edLink").hidden = !cloudReady;
-  $("btnCloudCheck").disabled = !cloudReady;
+  renderCloud(s);
   $("volText").textContent = s.sound_volume + "%" + (s.sound_volume > 100 ? " — громче исходного файла" : "");
   // голос без эффекта: только когда микрофон — шина Voicemeeter (там эффекты Steal Your Voice)
   const vmMic = /voicemeeter/i.test(s.mic || "");
@@ -2634,7 +2632,44 @@ document.querySelectorAll("[data-key]").forEach((el) => {
   });
 });
 
-// Ссылки на клипы: проверка хранилища
+// Ссылки на клипы: куда загружать (catbox.moe без настройки или своё хранилище) и проверка
+const CLOUD_OWN_KEYS = ["cloud_endpoint", "cloud_bucket", "cloud_key_id", "cloud_secret", "cloud_public_url"];
+function cloudService(s) {   // так же, как midnightclips/cloud.py service(): "catbox", "own" или "" — некуда
+  const own = CLOUD_OWN_KEYS.every((k) => (s[k] || "").trim());
+  if (s.cloud_service === "catbox") return "catbox";
+  return (s.cloud_service === "own" || !s.cloud_service) && own ? "own" : "";
+}
+function renderCloud(s) {
+  const chosen = s.cloud_service || (cloudService(s) === "own" ? "own" : "");   // до catbox было только своё хранилище
+  const ready = cloudService(s);
+  $("selCloudService").value = chosen;
+  document.querySelectorAll(".cloud-own").forEach((el) => { el.hidden = chosen !== "own"; });
+  $("rowCloudMode").hidden = !chosen;
+  $("rowCloudCheck").hidden = !chosen;
+  $("btnCloudCheck").disabled = !ready;
+  $("cloudServiceNote").textContent = {
+    catbox: "Бесплатно и без регистрации. До 200 МБ — клип больше ужмётся до 200 МБ. Ссылка работает всегда, "
+      + "но открыть её может любой, у кого она есть, а удалить файл нельзя",
+    own: "Клипы лежат в вашем хранилище — заполните поля ниже",
+    "": "Клип больше предела Discord ужимается до " + s.discord_limit_mb + " МБ",
+  }[chosen];
+  const status = $("cloudStatus");
+  status.classList.remove("warn");
+  status.textContent = chosen === "catbox" ? "Загрузит крошечный файл на catbox.moe и откроет его по ссылке"
+    : "Загрузит крошечный файл и откроет его по публичному адресу";
+}
+// «Ссылка» в окне клипа: если загружать некуда — один вопрос, и дальше всё на catbox.moe
+async function linkReady() {
+  if (cloudService(settings)) return true;
+  const ok = await ask({ title: "Ссылка на клип",
+    text: "Загружать клипы на catbox.moe? Бесплатно и без регистрации, клип до 200 МБ — в исходном качестве. "
+      + "Ссылка работает всегда, но открыть её может любой, у кого она есть, а удалить файл нельзя. "
+      + "Поменять — Настройки → Ссылки на клипы.",
+    okLabel: "Загружать на catbox" });
+  if (!ok) return false;
+  await saveSetting("cloud_service", "catbox");
+  return true;
+}
 $("btnCloudCheck").onclick = async () => {
   const btn = $("btnCloudCheck"), status = $("cloudStatus");
   btn.disabled = true;
@@ -2643,7 +2678,8 @@ $("btnCloudCheck").onclick = async () => {
   const r = await api.cloud_check();
   btn.disabled = false;
   status.classList.toggle("warn", !r.ok);
-  status.textContent = r.ok ? "Работает: загрузка и публичный адрес в порядке" : r.error;
+  status.textContent = r.ok ? (cloudService(settings) === "catbox" ? "Работает: catbox.moe принимает файлы, ссылка открывается"
+    : "Работает: загрузка и публичный адрес в порядке") : r.error;
 };
 
 // Наборы настроек: готовые и свои

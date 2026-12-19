@@ -875,8 +875,8 @@ class ClipTools:
                 self._done(action, "Сжатый клип сохранён: %.1f МБ" % (os.path.getsize(out) / 1048576), out)
             else:
                 url = (url or "").strip()
-                if action == "link" and not cloud.settings(self.cfg):
-                    raise Fail("Сначала подключите хранилище: Настройки → Ссылки на клипы.")
+                if action == "link" and not cloud.target(self.cfg):
+                    raise Fail("Сначала выберите, куда загружать: Настройки → Ссылки на клипы.")
                 if action == "send" and not WEBHOOK_RE.match(url):
                     raise Fail("Сначала добавьте канал: Настройки → Discord." if not url
                                else "Ссылка вебхука канала «%s» не похожа на настоящую — проверьте её в настройках." % channel)
@@ -1015,17 +1015,18 @@ class ClipTools:
                 pass
 
     def _link(self, src, base, whole=False):
-        """Загрузить клип в своё хранилище и вернуть ссылку. Целый клип второй раз не загружается — ссылка
-        берётся из памяти. HEVC браузеры и Discord часто не играют — такой клип сначала перекодируется в H.264."""
-        s = cloud.settings(self.cfg)
+        """Загрузить клип на catbox.moe или в своё хранилище и вернуть ссылку. Целый клип второй раз не загружается —
+        ссылка берётся из памяти. HEVC браузеры и Discord часто не играют — такой клип сначала перекодируется
+        в H.264. Для catbox клип больше 200 МБ сначала ужимается."""
+        s = cloud.target(self.cfg)
         if not s:
-            raise Fail("Хранилище не подключено.")
+            raise Fail("Не выбрано, куда загружать клипы.")
         memo_key = ""
         if whole:
             try:
                 st = os.stat(src)
-                memo_key = "%s|%d|%d|%s|%s" % (os.path.normcase(os.path.abspath(src)), st.st_size, st.st_mtime_ns,
-                                               s["endpoint"], s["bucket"])
+                where = "catbox" if s["service"] == "catbox" else "%s|%s" % (s["endpoint"], s["bucket"])
+                memo_key = "%s|%d|%d|%s" % (os.path.normcase(os.path.abspath(src)), st.st_size, st.st_mtime_ns, where)
             except OSError:
                 pass
             known = self._links().get(memo_key) if memo_key else None
@@ -1040,15 +1041,27 @@ class ClipTools:
                 self._stage("Готовлю видео для ссылки…")
                 self._ffmpeg(["-i", src, "-map", "0:v", "-map", "0:a:0", "-c", "copy", "-movflags", "+faststart", plain])
                 src = plain
-            if video_codec(self.ffmpeg, src) == "hevc":
+            if s["service"] == "catbox" and os.path.getsize(src) > cloud.CATBOX_LIMIT_MB * 1024 * 1024:
+                # catbox берёт до 200 МБ — клип побольше ужимается (а заодно HEVC становится H.264)
+                small = os.path.join(self.tmp_dir, "link_small.mp4")
+                temps.append(small)
+                duration, fps = probe(self.ffmpeg, src)[:2]
+                keep = self._audio   # в src уже одна общая дорожка — берём её
+                self._audio = ["-map", "0:v", "-map", "0:a?"]
+                try:
+                    self._compress(src, small, cloud.CATBOX_LIMIT_MB, 0.0, duration, fps or 60)
+                finally:
+                    self._audio = keep
+                src = small
+            elif video_codec(self.ffmpeg, src) == "hevc":
                 temps.append(os.path.join(self.tmp_dir, "link_h264.mp4"))
                 self._h264(src, temps[-1])
                 src = temps[-1]
-            self._stage("Загружаю в хранилище…", 0)
+            label = "Загружаю на catbox.moe…" if s["service"] == "catbox" else "Загружаю в хранилище…"
+            self._stage(label, 0)
             try:
-                link = cloud.upload(s, src, cloud.object_key(os.path.basename(base) + ".mp4"),
-                                    progress=lambda p: self._stage("Загружаю в хранилище…", p),
-                                    cancelled=lambda: self._cancel)
+                link = cloud.upload_clip(s, src, os.path.basename(base) + ".mp4",
+                                         progress=lambda p: self._stage(label, p), cancelled=lambda: self._cancel)
             except cloud.CloudError as exc:
                 raise Fail(str(exc))
         finally:

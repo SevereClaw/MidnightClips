@@ -1,8 +1,12 @@
-"""Ссылки на клипы: загрузка в своё хранилище (Cloudflare R2 или любое другое S3-совместимое).
+"""Ссылки на клипы: загрузка на catbox.moe (без настройки) или в своё хранилище (Cloudflare R2 или любое
+другое S3-совместимое).
 
 Зачем: в Discord без Nitro файл не больше 10 МБ, и клип приходится сильно ужимать. Вместо файла клип
 целиком, в исходном качестве, кладётся в хранилище, а в Discord уходит ссылка — Discord сам покажет
 по ней видео с плеером.
+
+catbox.moe — бесплатно и без регистрации, файл хранится всегда, но не больше 200 МБ (клип больше
+перед загрузкой ужимается). Удалить загруженное без аккаунта нельзя, ссылку может открыть любой, у кого она есть.
 
 Запрос подписывается AWS Signature V4 (её понимают R2, Backblaze B2, AWS S3, MinIO) — без сторонних
 библиотек. Ссылка для зрителей строится из «публичного адреса» корзины (у R2 — домен r2.dev или свой
@@ -21,6 +25,9 @@ import urllib.request
 from . import APP_NAME, __version__
 
 MODES = ("off", "big", "always")   # отправлять ссылку: никогда / если файл больше предела Discord / всегда
+SERVICES = ("catbox", "own")       # куда загружать: catbox.moe (без настройки) / своё хранилище S3
+CATBOX_API = "https://catbox.moe/user/api.php"
+CATBOX_LIMIT_MB = 185              # у catbox предел 200 МБ — клип больше ужимается до этого (МиБ, с запасом)
 
 
 class CloudError(Exception):
@@ -51,10 +58,31 @@ def settings(cfg):
     return s
 
 
+def service(cfg):
+    """Куда загружать клипы: "catbox", "own" (своё хранилище) или "" — никуда (не выбрано или не настроено).
+    Пока ничего не выбрано, а своё хранилище заполнено (так было до catbox) — значит, своё."""
+    chosen = _setting(cfg, "cloud_service")
+    if chosen == "catbox":
+        return "catbox"
+    if chosen in ("own", "") and settings(cfg):
+        return "own"
+    return ""
+
+
+def target(cfg):
+    """Куда загружать: {"service": "catbox", …} или настройки своего хранилища с "service": "own"; None — никуда."""
+    chosen = service(cfg)
+    if chosen == "catbox":
+        return {"service": "catbox", "name": "catbox.moe"}
+    if chosen == "own":
+        return dict(settings(cfg), service="own", name="хранилище")
+    return None
+
+
 def mode(cfg):
-    """Когда отправлять ссылку вместо файла: off / big / always (off — если хранилище не настроено)."""
+    """Когда отправлять ссылку вместо файла: off / big / always (off — если загружать некуда)."""
     m = _setting(cfg, "cloud_mode")
-    return m if m in MODES and settings(cfg) else "off"
+    return m if m in MODES and service(cfg) else "off"
 
 
 def object_key(filename, now=None):
@@ -136,6 +164,71 @@ class _Reader:
         self.f.close()
 
 
+class _Multipart(_Reader):
+    """Файл в виде формы multipart/form-data (как его отправляет браузер) — тоже по кусочкам."""
+
+    def __init__(self, path, fields, file_field, filename, content_type, progress=None, cancelled=None):
+        super().__init__(path, progress, cancelled)
+        self.boundary = "----MidnightClips" + secrets.token_hex(12)
+        head = b"".join(b'--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (
+            self.boundary.encode(), k.encode(), str(v).encode("utf-8")) for k, v in fields.items())
+        head += b'--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n' % (
+            self.boundary.encode(), file_field.encode(), filename.encode("ascii", "replace"), content_type.encode())
+        self.head, self.tail = head, b"\r\n--%s--\r\n" % self.boundary.encode()
+        self.length = self.total + len(head) + len(self.tail)
+
+    def read(self, size=-1):
+        if self.head:
+            chunk, self.head = self.head, b""
+            return chunk
+        chunk = super().read(size)
+        if chunk:
+            return chunk
+        chunk, self.tail = self.tail, b""
+        return chunk
+
+    def __len__(self):
+        return self.length
+
+
+def catbox_upload(path, content_type="video/mp4", progress=None, cancelled=None, timeout=60):
+    """Загрузить файл на catbox.moe. Возвращает прямую ссылку (https://files.catbox.moe/abc123.mp4)."""
+    if os.path.getsize(path) > 200 * 1000 * 1000:
+        raise CloudError("Файл больше 200 МБ — catbox.moe такой не примет.")
+    ext = os.path.splitext(path)[1].lower() or ".mp4"
+    body = _Multipart(path, {"reqtype": "fileupload"}, "fileToUpload", "clip" + ext, content_type, progress, cancelled)
+    request = urllib.request.Request(CATBOX_API, data=body, method="POST", headers={
+        "Content-Type": "multipart/form-data; boundary=" + body.boundary,
+        "Content-Length": str(len(body)), "User-Agent": "%s/%s" % (APP_NAME, __version__)})
+    try:
+        with urllib.request.urlopen(request, timeout=timeout) as response:
+            answer = response.read(2048).decode("utf-8", "replace").strip()
+    except urllib.error.HTTPError as exc:
+        try:
+            said = exc.read(300).decode("utf-8", "replace").strip()
+        except Exception:
+            said = ""
+        raise CloudError("catbox.moe ответил ошибкой %d%s." % (exc.code, ": " + said if said and "<" not in said else ""))
+    except (urllib.error.URLError, OSError) as exc:
+        if isinstance(exc, CloudError):
+            raise
+        if cancelled and cancelled():
+            raise CloudError("Отменено.")
+        raise CloudError("Нет связи с catbox.moe: %s" % getattr(exc, "reason", exc))
+    finally:
+        body.close()
+    if not re.match(r"^https?://\S+$", answer):
+        raise CloudError("catbox.moe не дал ссылку%s." % (": " + answer[:200] if answer and "<" not in answer else ""))
+    return answer
+
+
+def upload_clip(t, path, filename, progress=None, cancelled=None):
+    """Загрузить клип туда, куда выбрано (target): на catbox.moe или в своё хранилище. Возвращает ссылку."""
+    if t["service"] == "catbox":
+        return catbox_upload(path, progress=progress, cancelled=cancelled)
+    return upload(t, path, object_key(filename), progress=progress, cancelled=cancelled)
+
+
 def _file_hash(path, cancelled=None):
     digest = hashlib.sha256()
     with open(path, "rb") as f:
@@ -206,7 +299,10 @@ def check(s, tmp_dir):
     with open(probe, "w", encoding="utf-8") as f:
         f.write(text)
     try:
-        link = upload(s, probe, "clips/check.txt", "text/plain; charset=utf-8", timeout=20)
+        if s.get("service") == "catbox":
+            link = catbox_upload(probe, "text/plain; charset=utf-8", timeout=20)
+        else:
+            link = upload(s, probe, "clips/check.txt", "text/plain; charset=utf-8", timeout=20)
     finally:
         try:
             os.remove(probe)
@@ -217,6 +313,8 @@ def check(s, tmp_dir):
         with urllib.request.urlopen(request, timeout=20) as response:
             got = response.read(256).decode("utf-8", "replace")
     except urllib.error.HTTPError as exc:
+        if s.get("service") == "catbox":
+            raise CloudError("Загрузка на catbox.moe работает, но файл по ссылке не открылся (ошибка %d)." % exc.code)
         raise CloudError("Загрузка работает, но по публичному адресу файла не видно (ошибка %d). "
                          "Включите публичный доступ к корзине (у R2 — «Public Development URL» или свой домен) "
                          "и вставьте этот адрес." % exc.code)

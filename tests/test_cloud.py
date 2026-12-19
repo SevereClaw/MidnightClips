@@ -1,9 +1,11 @@
-"""Проверка ссылок на клипы: загрузка в хранилище S3 (здесь — поддельное, на этом же компьютере),
+"""Проверка ссылок на клипы: загрузка в хранилище S3 и на catbox.moe (здесь — поддельные, на этом же компьютере),
 ссылка в Discord вместо файла, память загруженных клипов, отдельные дорожки наружу не уходят,
-HEVC перекодируется, а если хранилище не отвечает — клип уходит файлом, как раньше (работает и на Linux)."""
+HEVC перекодируется, для catbox большой клип ужимается до 200 МБ, а если хранилище не отвечает — клип уходит
+файлом, как раньше (работает и на Linux)."""
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -24,8 +26,9 @@ SECRET = "wJalrXUtnFEMI/K7MDENG+bPxRfiCYEXAMPLEKEY"
 
 
 class Fake(BaseHTTPRequestHandler):
-    """Хранилище (PUT /корзина/ключ с подписью, GET /pub/ключ без неё) и вебхук Discord (POST /hook)."""
-    objects, messages, files, down = {}, [], [], [False]
+    """Хранилище (PUT /корзина/ключ с подписью, GET /pub/ключ без неё), catbox (POST /catbox, GET /cat/имя)
+    и вебхук Discord (POST /hook)."""
+    objects, messages, files, down, cat = {}, [], [], [False], {}
 
     def log_message(self, *args):
         pass
@@ -59,6 +62,8 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.unquote(urllib.parse.urlsplit(self.path).path)
+        if path.startswith("/cat/") and path[5:] in self.cat:
+            return self._reply(200, self.cat[path[5:]], "video/mp4")
         found = self.objects.get(path[len("/pub/"):]) if path.startswith("/pub/") else None
         if not found:
             return self._reply(404)
@@ -66,6 +71,18 @@ class Fake(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.path.startswith("/catbox"):   # как catbox.moe: форма reqtype=fileupload + fileToUpload, в ответ — ссылка
+            if self.down[0]:
+                return self._reply(412, b"Something went wrong.")
+            boundary = self.headers["Content-Type"].split("boundary=")[1].encode()
+            fields = {}
+            for part in body.split(b"--" + boundary)[1:-1]:
+                head, _, data = part.partition(b"\r\n\r\n")
+                fields[re.search(rb'name="([^"]+)"', head).group(1).decode()] = data[:-2]
+            assert fields.get("reqtype") == b"fileupload", fields.keys()
+            name = "%s.mp4" % hashlib.sha1(fields["fileToUpload"]).hexdigest()[:6]
+            self.cat[name] = fields["fileToUpload"]
+            return self._reply(200, ("http://%s/cat/%s" % (self.headers["Host"], name)).encode())
         if self.headers.get("Content-Type", "").startswith("application/json"):
             self.messages.append(json.loads(body)["content"])
         else:
@@ -98,9 +115,16 @@ def main():
     # Настройки: без хранилища режим всегда «off», ссылка не делается
     cfg = Config(os.path.join(tmp, "s.json"))
     cfg.update({"clips_dir": tmp, "discord_limit_mb": 1})
-    assert cloud.settings(cfg) is None and cloud.mode(cfg) == "off"
+    assert cloud.settings(cfg) is None and cloud.mode(cfg) == "off" and cloud.target(cfg) is None
+    cfg.update({"cloud_service": "own"})                   # своё хранилище выбрано, но не заполнено — некуда
+    assert cloud.target(cfg) is None and cloud.mode(cfg) == "off"
+    cfg.update({"cloud_service": "catbox"})                # catbox — без настройки
+    assert cloud.service(cfg) == "catbox" and cloud.mode(cfg) == "big" and cloud.target(cfg)["service"] == "catbox"
+    cfg.update({"cloud_service": ""})
     cfg.update({"cloud_endpoint": base, "cloud_bucket": "bucket", "cloud_key_id": "KEY", "cloud_secret": SECRET,
                 "cloud_public_url": base + "/pub/"})
+    # хранилище заполнено ещё до catbox (выбора не было) — значит, своё, как раньше
+    assert cloud.service(cfg) == "own" and cloud.target(cfg)["bucket"] == "bucket"
     assert cloud.mode(cfg) == "big" and cloud.settings(cfg)["public_url"] == base + "/pub"
 
     key = cloud.object_key('C:\\клипы\\Garry\'s Mod: 18.12 #1?.MP4')
@@ -253,6 +277,60 @@ def main():
     d = done()
     assert not d["ok"] and d["text"] == "Отменено.", d
     print("отмена: ok")
+
+    # 10. catbox.moe: без настройки — клип уходит как есть, ссылка в Discord, второй раз не загружается
+    cloud.CATBOX_API = base + "/catbox"
+    cfg.update({"cloud_service": "catbox", "cloud_mode": "big"})
+    link = cloud.check(cloud.target(cfg), os.path.join(tmp, "work"))   # «Проверить»: загрузить и открыть
+    assert link.startswith(base + "/cat/"), link
+    Fake.messages.clear()
+    Fake.files.clear()
+    events.clear()
+    t.start(clip, "send", channel=hook)
+    wait(t)
+    d = done()
+    assert d["ok"] and d["link"].startswith(base + "/cat/") and Fake.messages[-1] == d["link"] and not Fake.files, d
+    with urllib.request.urlopen(d["link"]) as r, open(clip, "rb") as f:
+        assert r.read() == f.read(), "на catbox не тот файл"
+    assert any(p.get("stage", "").startswith("Загружаю на catbox.moe") for k, p in events if k == "job")
+    count = len(Fake.cat)
+    events.clear()
+    t.start(clip, "link")
+    wait(t)
+    assert done()["link"] == d["link"] and len(Fake.cat) == count, "клип загрузился на catbox второй раз"
+    print("catbox: ok")
+
+    # 11. catbox: клип больше предела ужимается перед загрузкой (здесь предел — 1 МБ вместо 185)
+    cloud.CATBOX_LIMIT_MB = 1
+    events.clear()
+    t.start(multi, "link")
+    wait(t)
+    d = done()
+    assert d["ok"], d
+    with urllib.request.urlopen(d["link"]) as r, open(os.path.join(tmp, "got_cat.mp4"), "wb") as f:
+        f.write(r.read())
+    got = os.path.join(tmp, "got_cat.mp4")
+    assert os.path.getsize(got) <= 1024 * 1024, os.path.getsize(got)
+    assert len(tools.audio_tracks(FFMPEG, got)) == 1 and tools.video_codec(FFMPEG, got) == "h264"
+    assert any(p.get("stage", "").startswith("Сжимаю до 1 МБ") for k, p in events if k == "job")
+    cloud.CATBOX_LIMIT_MB = 185
+    print("catbox, большой клип: ok (%.2f МБ)" % (os.path.getsize(got) / 1048576))
+
+    # 12. catbox не отвечает — клип уходит сжатым файлом; «Ссылка» — честная ошибка
+    Fake.down[0] = True
+    Fake.files.clear()
+    events.clear()
+    t.start(short, "send", channel=hook)
+    wait(t)
+    d = done()
+    assert d["ok"] and Fake.files and "link" not in d, d
+    events.clear()
+    t.start(short, "link")
+    wait(t)
+    d = done()
+    assert not d["ok"] and "catbox.moe ответил ошибкой 412" in d["text"], d
+    Fake.down[0] = False
+    print("catbox не отвечает: ok")
 
     server.shutdown()
     shutil.rmtree(tmp, ignore_errors=True)

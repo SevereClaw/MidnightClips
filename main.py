@@ -1509,10 +1509,11 @@ class Api:
         return winutil.copy_text_to_clipboard(str(text or "")[:2000])
 
     def cloud_check(self):
-        """Проверить хранилище для ссылок: {"ok": True, "link"} или {"ok": False, "error"}."""
-        s = cloud.settings(self._app.cfg)
+        """Проверить, куда загружаются ссылки (catbox.moe или своё хранилище): {"ok": True, "link"} или {"ok": False, "error"}."""
+        s = cloud.target(self._app.cfg)
         if not s:
-            return {"ok": False, "error": "Заполните все поля выше."}
+            own = self._app.cfg["cloud_service"] == "own"
+            return {"ok": False, "error": "Заполните все поля выше." if own else "Выберите, куда загружать клипы."}
         try:
             return {"ok": True, "link": cloud.check(s, os.path.join(cache_dir(), "tmp"))}
         except cloud.CloudError as exc:

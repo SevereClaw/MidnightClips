@@ -297,27 +297,34 @@
 
       <div class="panel">
         <h2>Ссылки на клипы</h2>
-        <p class="panel-note">Клип загружается целиком, в исходном качестве, в ваше хранилище — а в Discord уходит ссылка, по которой видео играет прямо в чате.
-          Подойдёт Cloudflare R2 (10 ГБ бесплатно) или любое S3-совместимое хранилище. В R2: создайте корзину → Settings → Public Development URL → Allow;
-          затем R2 → Manage API tokens → Create token с правом «Object Read &amp; Write» на эту корзину.</p>
-        <label class="row"><span>Отправлять ссылку вместо файла
-          <small>Если хранилище не ответит, клип уйдёт сжатым файлом, как раньше</small></span>
+        <p class="panel-note">Клип загружается целиком, в исходном качестве, а в Discord уходит ссылка, по которой видео играет прямо в чате —
+          ужимать до 10 МБ не нужно. Кнопка «Ссылка» в окне клипа кладёт ссылку в буфер обмена.</p>
+        <label class="row"><span>Куда загружать<small id="cloudServiceNote"></small></span>
+          <select data-key="cloud_service" id="selCloudService">
+            <option value="catbox">catbox.moe — без настройки</option>
+            <option value="own">Своё хранилище (Cloudflare R2, S3)</option>
+            <option value="">Никуда — ужимать файл</option>
+          </select></label>
+        <label class="row" id="rowCloudMode"><span>Отправлять ссылку вместо файла
+          <small>Если загрузка не удалась, клип уйдёт сжатым файлом, как раньше</small></span>
           <select data-key="cloud_mode">
             <option value="big">Когда файл больше предела</option><option value="always">Всегда</option><option value="off">Никогда</option>
           </select></label>
-        <label class="row"><span>Адрес хранилища (S3 API)<small>У R2: https://&lt;ID аккаунта&gt;.r2.cloudflarestorage.com</small></span>
+        <p class="panel-note cloud-own">Подойдёт Cloudflare R2 (10 ГБ бесплатно) или любое S3-совместимое хранилище. В R2: создайте корзину → Settings → Public Development URL → Allow;
+          затем R2 → Manage API tokens → Create token с правом «Object Read &amp; Write» на эту корзину.</p>
+        <label class="row cloud-own"><span>Адрес хранилища (S3 API)<small>У R2: https://&lt;ID аккаунта&gt;.r2.cloudflarestorage.com</small></span>
           <input type="text" class="cloud-field" data-key="cloud_endpoint" spellcheck="false" autocomplete="off" placeholder="https://….r2.cloudflarestorage.com"></label>
-        <label class="row"><span>Корзина</span>
+        <label class="row cloud-own"><span>Корзина</span>
           <input type="text" class="cloud-field" data-key="cloud_bucket" spellcheck="false" autocomplete="off" placeholder="clips"></label>
-        <label class="row"><span>Access Key ID</span>
+        <label class="row cloud-own"><span>Access Key ID</span>
           <input type="text" class="cloud-field" data-key="cloud_key_id" spellcheck="false" autocomplete="off"></label>
-        <label class="row"><span>Secret Access Key<small>Хранится только на этом компьютере</small></span>
+        <label class="row cloud-own"><span>Secret Access Key<small>Хранится только на этом компьютере</small></span>
           <input type="password" class="cloud-field" data-key="cloud_secret" spellcheck="false" autocomplete="off"></label>
-        <label class="row"><span>Публичный адрес корзины<small>У R2: https://pub-….r2.dev или свой домен. По нему друзья смотрят клип</small></span>
+        <label class="row cloud-own"><span>Публичный адрес корзины<small>У R2: https://pub-….r2.dev или свой домен. По нему друзья смотрят клип</small></span>
           <input type="text" class="cloud-field" data-key="cloud_public_url" spellcheck="false" autocomplete="off" placeholder="https://pub-….r2.dev"></label>
-        <label class="row"><span>Регион<small>Для R2 оставьте пустым. Для AWS — например eu-central-1</small></span>
+        <label class="row cloud-own"><span>Регион<small>Для R2 оставьте пустым. Для AWS — например eu-central-1</small></span>
           <input type="text" class="cloud-field" data-key="cloud_region" spellcheck="false" autocomplete="off" placeholder="auto"></label>
-        <div class="row"><span>Проверка<small id="cloudStatus">Загрузит крошечный файл и откроет его по публичному адресу</small></span>
+        <div class="row" id="rowCloudCheck"><span>Проверка<small id="cloudStatus"></small></span>
           <button class="mini" id="btnCloudCheck">Проверить</button></div>
       </div>
 
@@ -503,7 +510,7 @@
           <button class="mini mini-discord" id="edSend" title="Клип уйдёт в фоне — можно сразу открывать следующий">В Discord</button>
           <select id="edChannel" title="В какой канал отправить" aria-label="Канал Discord" hidden></select>
         </span>
-        <button class="mini" id="edLink" title="Загрузить клип в ваше хранилище и скопировать ссылку — её можно вставить куда угодно" hidden>🔗 Ссылка</button>
+        <button class="mini" id="edLink" title="Загрузить клип (или выбранный отрезок) на catbox.moe или в ваше хранилище и скопировать ссылку — её можно вставить куда угодно">🔗 Ссылка</button>
       </span>
       <span class="ed-more">
         <button class="mini mini-quiet" id="edOpen" title="Открыть клип в плеере Windows">↗ В плеере</button>
