@@ -22,7 +22,7 @@ WINDOWS = sys.platform == "win32"
 
 
 class FakeDiscord:
-    """На Windows — именованный канал \\.\pipe\discord-ipc-0, как у настоящего Discord; иначе — сокет в папке."""
+    r"""На Windows — именованный канал \\.\pipe\discord-ipc-0, как у настоящего Discord; иначе — сокет в папке."""
 
     def __init__(self, folder):
         self.path = r"\\.\pipe\discord-ipc-0" if WINDOWS else os.path.join(folder, "discord-ipc-0")
