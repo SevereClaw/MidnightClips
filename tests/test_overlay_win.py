@@ -20,6 +20,39 @@ if __name__ == "__main__":
     toast = Toast()
     toast.start()
     assert toast.ready.wait(15), "поток окон не запустился: %s" % toast.errors
+    # уведомление, точка и метроном не должны забирать активное окно: иначе полноэкранная игра сворачивается
+    import ctypes
+    import subprocess
+    user32 = ctypes.windll.user32
+    user32.GetForegroundWindow.restype = ctypes.c_void_p
+    other = subprocess.Popen(["notepad.exe"])
+    front = None
+    for _ in range(50):
+        time.sleep(0.1)
+        hwnd = user32.GetForegroundWindow()
+        buf = ctypes.create_unicode_buffer(64)
+        user32.GetClassNameW(ctypes.c_void_p(hwnd), buf, 64)
+        if buf.value == "Notepad":
+            front = hwnd
+            break
+    if front is None:
+        print("активное окно: блокнот не вышел на передний план — проверка фокуса пропущена")
+    else:
+        stolen = []
+        for i in range(3):
+            toast.show("Клип сохранён", "Проверка %d.mp4" % i)
+            toast.set_indicator(True, rect, "tr")
+            toast.set_tickle(True, rect, 8)
+            for _ in range(10):
+                time.sleep(0.05)
+                now = user32.GetForegroundWindow()
+                if now != front:
+                    stolen.append(now)
+            toast.set_tickle(False)
+            toast.set_indicator(False)
+        assert not stolen, "уведомление забрало активное окно у игры: %s %s" % (stolen[:3], toast.errors)
+        print("активное окно: уведомление, точка и метроном фокус не забирают")
+    other.kill()
     toast.show("Клип сохранён", "Проверка.mp4")
     for corner in ("tl", "tr", "bl", "br"):
         toast.set_indicator(True, rect, corner)

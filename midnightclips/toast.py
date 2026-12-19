@@ -52,6 +52,33 @@ def _style(win, click_through=False, hide_from_capture=False):
         pass
 
 
+def _hwnd(win):
+    win.update_idletasks()
+    user32 = ctypes.windll.user32
+    return user32.GetParent(win.winfo_id()) or win.winfo_id()
+
+
+def _show_quiet(win):
+    """Показать окно поверх всех, НЕ делая его активным. Tk при показе окна (и при «-topmost»)
+    делает его активным — полноэкранная игра от этого сворачивается и вылезает панель задач."""
+    if not WIN:
+        win.deiconify()
+        win.lift()
+        return
+    user32 = ctypes.windll.user32
+    hwnd = ctypes.c_void_p(_hwnd(win))
+    user32.ShowWindow(hwnd, 4)   # SW_SHOWNOACTIVATE
+    # HWND_TOPMOST; NOSIZE | NOMOVE | NOACTIVATE
+    user32.SetWindowPos(hwnd, ctypes.c_void_p(-1), 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0010)
+
+
+def _hide_quiet(win):
+    if not WIN:
+        win.withdraw()
+        return
+    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(_hwnd(win)), 0)   # SW_HIDE
+
+
 class Toast(threading.Thread):
     def __init__(self):
         super().__init__(daemon=True, name="toast")
@@ -124,7 +151,7 @@ class Toast(threading.Thread):
         except Exception as exc:
             self.errors.append("tk: %s" % exc)
             return
-        state = {"toast": None, "toast_timer": None, "dot": None, "dot_key": None,
+        state = {"toast": None, "toast_gen": 0, "toast_timer": None, "dot": None, "dot_key": None,
                  "tick": None, "tick_key": None, "tick_ms": 16, "tick_on": False, "flip": False}
 
         def guard(fn):
@@ -135,7 +162,35 @@ class Toast(threading.Thread):
                     self.errors.append("%s: %s" % (fn.__name__, exc))
             return wrapped
 
+        def quiet_window(click_through=False, hide_from_capture=False, key_color=None):
+            """Окно-подложка, которое создаётся один раз — при запуске программы, когда игра ещё не на экране.
+            Дальше оно только показывается и прячется без активации (_show_quiet), поэтому не сворачивает игру."""
+            win = tk.Toplevel(root)
+            win.overrideredirect(True)
+            if key_color:
+                win.configure(bg=key_color)
+                if WIN:
+                    win.attributes("-transparentcolor", key_color)
+            win.attributes("-alpha", 0.0)
+            win.geometry("1x1+-32000+-32000")
+            _style(win, click_through, hide_from_capture)   # до показа — стили для окна-обёртки
+            win.update()
+            _style(win, click_through, hide_from_capture)   # и после: обёртка Tk появляется при первом показе
+            _hide_quiet(win)
+            win.attributes("-alpha", 1.0)
+            return win
+
+        quiet = {}
+
         def close(name):
+            if name in quiet:
+                if state[name] is not None:
+                    try:
+                        _hide_quiet(state[name])
+                    except Exception:
+                        pass
+                    state[name] = None
+                return
             if state[name] is not None:
                 try:
                     state[name].destroy()
@@ -156,9 +211,11 @@ class Toast(threading.Thread):
                 return "#FF4D5E"
             return YELLOW
 
-        def popup_fade(win, start, target, steps, done=None, step=0):
-            """Плавно: прозрачность от start к target за steps кадров по ~16 мс."""
-            if state["toast"] is not win:
+        def popup_fade(win, start, target, steps, done=None, step=0, gen=None):
+            """Плавно: прозрачность от start к target за steps кадров по ~16 мс. Окно одно на все уведомления:
+            gen — номер уведомления, чтобы старое затухание не трогало новое."""
+            gen = state["toast_gen"] if gen is None else gen
+            if state["toast"] is not win or state["toast_gen"] != gen:
                 return
             try:
                 t = (step + 1) / float(steps)
@@ -166,22 +223,21 @@ class Toast(threading.Thread):
             except Exception:
                 return
             if step + 1 < steps:
-                root.after(16, popup_fade, win, start, target, steps, done, step + 1)
+                root.after(16, popup_fade, win, start, target, steps, done, step + 1, gen)
             elif done:
                 done()
 
         @guard
         def popup(title, text):
             close("toast")
+            state["toast_gen"] += 1
+            gen = state["toast_gen"]
             if state["toast_timer"]:
                 root.after_cancel(state["toast_timer"])
-            win = tk.Toplevel(root)
-            win.overrideredirect(True)
-            win.attributes("-topmost", True)
-            win.attributes("-alpha", 0.0)   # сначала невидимое: стили — до появления, потом плавно проявится
+            win, canvas = quiet["toast"]
+            win.attributes("-alpha", 0.0)   # сначала невидимое, потом плавно проявится
             w = 340
-            canvas = tk.Canvas(win, width=w, height=70, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
-            canvas.pack()
+            canvas.delete("all")
             canvas.create_text(28, 13, text=title, anchor="nw", fill=TITLE, font=("Segoe UI Semibold", 12), width=w - 40)
             title_box = canvas.bbox("all") or (0, 0, 0, 36)
             body = canvas.create_text(28, title_box[3] + 3, text=text, anchor="nw", fill=TEXT, font=("Segoe UI", 10), width=w - 40)
@@ -190,13 +246,13 @@ class Toast(threading.Thread):
             # узкая косая полоска цвета события
             canvas.create_polygon(10, 12, 16, 12, 12, h - 12, 6, h - 12, fill=popup_kind(title), outline="")
             win.geometry("%dx%d+%d+%d" % (w + 2, h + 2, win.winfo_screenwidth() - w - 26, 24))
-            _style(win)
             state["toast"] = win
+            _show_quiet(win)
             popup_fade(win, 0.0, TOAST_ALPHA, 10)
 
             def hide():
-                if state["toast"] is win:
-                    popup_fade(win, TOAST_ALPHA, 0.0, 12, lambda: close("toast") if state["toast"] is win else None)
+                if state["toast"] is win and state["toast_gen"] == gen:
+                    popup_fade(win, TOAST_ALPHA, 0.0, 12, lambda: close("toast") if state["toast_gen"] == gen else None)
             state["toast_timer"] = root.after(3000, hide)
 
         @guard
@@ -212,18 +268,10 @@ class Toast(threading.Thread):
             size, margin = 18, 16
             x = rect["x"] + (margin if "l" in corner else rect["w"] - size - margin)
             y = rect["y"] + (margin if "t" in corner else rect["h"] - size - margin)
-            win = tk.Toplevel(root)
-            win.overrideredirect(True)
-            win.attributes("-topmost", True)
+            win = quiet["dot"]   # в самой записи точки нет: окно скрыто от захвата
             win.geometry("%dx%d+%d+%d" % (size, size, x, y))
-            win.configure(bg=KEY)
-            if WIN:
-                win.attributes("-transparentcolor", KEY)
-            canvas = tk.Canvas(win, width=size, height=size, bg=KEY, highlightthickness=0)
-            canvas.pack()
-            canvas.create_oval(1, 1, size - 2, size - 2, fill=RED, outline=BLACK, width=2)
-            _style(win, click_through=True, hide_from_capture=True)   # в самой записи точки не будет
             state["dot"] = win
+            _show_quiet(win)
 
         @guard
         def tickle(on, rect, interval):
@@ -238,13 +286,11 @@ class Toast(threading.Thread):
             if not on:
                 return
             rect = rect or {"x": 0, "y": 0}
-            win = tk.Toplevel(root)
-            win.overrideredirect(True)
-            win.attributes("-topmost", True)
+            win = quiet["tick"]
             win.geometry("2x2+%d+%d" % (rect["x"], rect["y"]))
             win.configure(bg="#000000")
-            _style(win)
             state["tick"] = win
+            _show_quiet(win)
 
         menu = {"win": None, "canvas": None, "model": None, "get": None, "act": None, "boxes": [], "hover": None,
                 "timer": None, "anim": None, "size": (0, 0), "t0": 0.0, "intro": 1.0, "march": 0.0,
@@ -1007,6 +1053,21 @@ class Toast(threading.Thread):
                     guard(menu["key"])(SimpleNamespace(keysym=item[1], char=item[2]))
             root.after(15, poll)   # часто: от нажатия клавиши до появления меню не должно быть заметной паузы
 
+        # окна уведомления, точки записи и метронома — один раз, сразу при запуске (см. quiet_window)
+        try:
+            tw = quiet_window()
+            tc = tk.Canvas(tw, width=340, height=70, bg=CARD, highlightthickness=1, highlightbackground=EDGE)
+            tc.pack()
+            quiet["toast"] = (tw, tc)
+            size = 18
+            dw = quiet_window(click_through=True, hide_from_capture=True, key_color=KEY)
+            dc = tk.Canvas(dw, width=size, height=size, bg=KEY, highlightthickness=0)
+            dc.pack()
+            dc.create_oval(1, 1, size - 2, size - 2, fill=RED, outline=BLACK, width=2)
+            quiet["dot"] = dw
+            quiet["tick"] = quiet_window()
+        except Exception as exc:
+            self.errors.append("окна уведомлений: %s" % exc)
         root.after(50, poll)
         root.after(50, tick)
         self.ready.set()
