@@ -805,3 +805,5 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .ed-more { display: inline-flex; gap: 8px; margin-left: auto; }
 .ed-more .mini-quiet { margin-left: 0; }
 @media (max-width: 1100px) { .agroup-label { display: none; } }
+
+.row small.presence-note { color: var(--black); font-weight: 700; }

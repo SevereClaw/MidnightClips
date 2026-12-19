@@ -102,6 +102,10 @@ jobs:
         run: python tests/test_activity.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить статус в Discord (поддельный Discord на канале discord-ipc-0)
+        run: python tests/test_presence.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить связь со Steal Your Voice
         run: python tests/test_syv_win.py
         env:

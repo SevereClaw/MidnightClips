@@ -93,6 +93,8 @@ DEFAULTS = {
     "discord_channel": "",      # ссылка канала, выбранного в прошлый раз
     "discord_bot_token": "",    # токен своего бота Discord: показать серверы и каналы, вебхуки делаются сами
     "discord_limit_mb": 10,     # предел размера файла при сжатии и отправке
+    "discord_presence": True,   # статус в Discord: «Играет в MidnightClips — Клипаю Dying Light 2»
+    "discord_app_id": "",       # Application ID приложения «MidnightClips» в Discord Developer Portal
     "cloud_mode": "big",        # ссылка вместо файла: off — никогда, big — если файл больше предела, always — всегда
     "cloud_service": "",        # куда загружать: catbox — catbox.moe без настройки, own — своё хранилище; пусто — не выбрано
     "cloud_endpoint": "",       # адрес хранилища S3 (у R2: https://<id аккаунта>.r2.cloudflarestorage.com)

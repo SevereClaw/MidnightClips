@@ -21,9 +21,10 @@ from midnightclips import syv
 from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
 from midnightclips import games
+from midnightclips import presence
 from midnightclips.games import nice_clip_name, nice_game
 from midnightclips.tools import ClipTools
-from midnightclips.updater import Updater
+from midnightclips.updater import REPO, Updater
 
 
 PLAYER_TITLE = "MidnightClips — просмотр"
@@ -97,6 +98,8 @@ class App:
         self._exe_names = {}
         games.load(data_dir())                # названия игр, которые программа уже узнала (из Steam и т.п.)
         self._games_asked = set()             # чьё название уже искали
+        self.presence = presence.Presence(log=lambda text: self.recorder._log(text))   # «Клипаю …» в Discord
+        self._play = None                     # какая игра сейчас идёт: с каких пор и сколько клипов из неё
         self.syv = syv.Link()   # Steal Your Voice: мьют, эффект голоса и пресеты — в меню поверх игры
         self.tools = ClipTools(self.cfg, self.ffmpeg, os.path.join(cache_dir(), "tools"), self.on_tool_event,
                                self.log_path)
@@ -198,19 +201,51 @@ class App:
         threading.Thread(target=self.cleanup_loop, daemon=True, name="cleanup").start()
         threading.Thread(target=self.syv_mic_loop, daemon=True, name="syv-mic").start()
         threading.Thread(target=self.activity_loop, daemon=True, name="activity").start()
+        self.presence.start()
 
     def activity_loop(self):
         """Раз в пару секунд — что сейчас попадает в запись: игра или рабочий стол / Discord, а если на экране
         браузер или плеер — что в нём смотрят. По этому на превью клипа пишется название игры
         или «запись · ДжоДжо»."""
         while not self.quitting:
+            game = ""
             try:
                 if self.recorder.state == "on":
                     game = self.game_on_screen()
                     self.activity.add(time.time(), game, "" if game else self.show_on_screen())
             except Exception:
                 pass
+            try:
+                self.track_play(game, time.time())
+                self.update_presence()
+            except Exception:
+                pass
             time.sleep(activity.INTERVAL)
+
+    PLAY_GRACE = 120   # ушли из игры в Discord или браузер ненадолго — это та же игра, статус не сбрасывается
+
+    def track_play(self, game, now):
+        """Какая игра сейчас идёт и с каких пор — для статуса в Discord."""
+        play = self._play
+        if game:
+            if not play or play["game"] != game:
+                self._play = play = {"game": game, "since": now, "seen": now, "clips": 0}
+            play["seen"] = now
+        elif play and now - play["seen"] > self.PLAY_GRACE:
+            self._play = None
+
+    def update_presence(self):
+        """Статус в Discord: «Клипаю Dying Light 2», пока идёт игра, «Записываю …», пока идёт запись."""
+        cfg, rec, play = self.cfg, self.recorder, self._play
+        app_id = str(cfg["discord_app_id"] or "").strip()
+        act = None
+        if cfg["discord_presence"] and app_id and rec.state == "on":
+            act = presence.activity_for(
+                play["game"] if play else "", rec.recording_since, play["since"] if play else None,
+                play["clips"] if play else 0, int(cfg["buffer_seconds"]), bool(cfg["buffer_enabled"]),
+                icon_url="https://raw.githubusercontent.com/%s/main/assets/icon.png" % REPO,
+                download_url="https://github.com/%s/releases/latest" % REPO)
+        self.presence.set(app_id, act)
 
     def show_on_screen(self):
         """Что смотрят в браузере или плеере, который сейчас в записи, или ""."""
@@ -1100,6 +1135,9 @@ class App:
     def on_event(self, kind, payload):
         if kind in ("state", "recording"):
             self.sync_overlays()
+        if kind == "saved" and payload.get("kind") == "clip" and self._play:
+            self._play["clips"] += 1   # «Сохранено: 3 клипа» в статусе Discord
+            threading.Thread(target=self.update_presence, daemon=True).start()
         if kind == "saved":
             if payload.get("markers"):
                 self.library.set_markers(payload["path"], payload["markers"])
@@ -1196,6 +1234,7 @@ class Api:
         data["clips_dir_default"] = default_clips_dir()
         data["clips_free"] = storage.free_space(data["clips_dir_resolved"])
         data["moving"] = self._app.mover.busy
+        data["presence_note"] = self._app.presence.note if self._app.cfg["discord_presence"] else ""
         return data
 
     def set_settings(self, values):
