@@ -9,13 +9,17 @@ import time
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 from midnightclips import gameart  # noqa: E402
 
-APPS = [
-    {"id": "100", "icon": "gmodicon", "executables": [{"os": "win32", "name": "garrysmod/bin/win64/gmod.exe"},
-                                                       {"os": "win32", "name": "garrysmod/hl2.exe"}]},
-    {"id": "200", "icon": "hl2icon", "executables": [{"os": "win32", "name": "half-life 2/hl2.exe"}]},
-    {"id": "300", "icon": "dl2icon", "executables": [{"os": "win32", "name": "dyinglightgame_x64_rwdi.exe"},
-                                                      {"os": "linux", "name": "dl2"}]},
-    {"id": "400", "icon": None, "executables": [{"os": "win32", "name": "noicon.exe"}]},
+APPS = [   # так, как отдаёт Discord
+    {"id": "100", "icon_hash": "gmodicon", "name": "Garry's Mod",
+     "executables": [{"os": "darwin", "name": ">hl2_osx"}, {"os": "win32", "name": ">hl2.exe"},
+                     {"os": "win32", "name": "garrysmod/hl2.exe"}, {"os": "win32", "name": "win64/gmod.exe"}],
+     "third_party_skus": [{"distributor": "steam", "id": "4000"}]},
+    {"id": "200", "icon_hash": "hl2icon", "executables": [{"os": "win32", "name": "half-life 2/hl2.exe"}]},
+    {"id": "300", "icon_hash": "dl2icon", "executables": [{"os": "win32", "name": "x64/dyinglightgame_x64_rwdi.exe"},
+                                                           {"os": "linux", "name": "dl2"}]},
+    {"id": "400", "icon_hash": None, "executables": [{"os": "win32", "name": "noicon.exe"}]},
+    {"id": "500", "icon_hash": "steamonly", "executables": [],
+     "third_party_skus": [{"distributor": "epic", "id": "x"}, {"distributor": "steam", "id": "777"}]},
 ]
 
 
@@ -31,6 +35,9 @@ def main():
     assert gameart.discord_icon(idx, "hl2.exe", r"C:\x\GarrysMod\hl2.exe") == gameart.DISCORD_ICON % ("100", "gmodicon")
     assert gameart.discord_icon(idx, "hl2.exe", r"C:\other\hl2.exe") == "", "неясно, какая игра — без значка"
     assert gameart.discord_icon(idx, "noicon.exe") == "" and gameart.discord_icon(idx, "unknown.exe") == ""
+    assert gameart.discord_icon_steam(idx, "777") == gameart.DISCORD_ICON % ("500", "steamonly")
+    assert gameart.discord_icon_steam(idx, "4000") == gameart.DISCORD_ICON % ("100", "gmodicon")
+    assert gameart.discord_icon_steam(idx, "1") == "" and gameart.discord_icon_steam(idx, "") == ""
     print("список Discord: ok")
 
     root = tempfile.mkdtemp(prefix="mc_art_")

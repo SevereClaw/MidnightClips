@@ -12,22 +12,19 @@ jobs:
         with: {python-version: "3.12"}
       - run: |
           python - <<'PY'
-          import json, sys, urllib.request
+          import os, sys, tempfile, urllib.request
           sys.path.insert(0, ".")
           from midnightclips import gameart
-          apps = json.loads(gameart._get(gameart.DETECTABLE_URL, timeout=60))
-          for a in apps:
-              if "garry" in (a.get("name") or "").lower() or "dying light 2" in (a.get("name") or "").lower():
-                  print(json.dumps(a, ensure_ascii=False)[:1500])
-          print(sorted(set(k for a in apps[:500] for k in a)))
+          art = gameart.GameArt(tempfile.mkdtemp(), log=print)
+          for exe, path in [("gmod.exe", r"D:\SteamLibrary\steamapps\common\GarrysMod\bin\win64\gmod.exe"),
+                            ("hl2.exe", r"D:\SteamLibrary\steamapps\common\GarrysMod\hl2.exe"),
+                            ("dyinglightgame_x64_rwdi.exe", r"D:\x\ph\work\bin\x64\dyinglightgame_x64_rwdi.exe"),
+                            ("p3r.exe", ""), ("cs2.exe", r"C:\s\steamapps\common\Counter-Strike Global Offensive\game\bin\win64\cs2.exe"),
+                            ("eldenring.exe", ""), ("minecraft.windows.exe", "")]:
+              url = art.find(exe, path)
+              print("RES", exe, "->", url)
+              if url:
+                  r = urllib.request.urlopen(url, timeout=20); print("RES   ", r.status, r.headers.get("content-type"), len(r.read()))
           h = gameart.steam_icon_online("4000")
-          for host in ["https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/4000/%s.jpg",
-                       "https://cdn.akamai.steamstatic.com/steamcommunity/public/images/apps/4000/%s.jpg",
-                       "https://shared.fastly.steamstatic.com/community_assets/images/apps/4000/%s.jpg",
-                       "https://shared.akamai.steamstatic.com/community_assets/images/apps/4000/%s.jpg",
-                       "https://media.steampowered.com/steamcommunity/public/images/apps/4000/%s.jpg"]:
-              try:
-                  r = urllib.request.urlopen(host % h, timeout=20); print("OK", host, r.status, len(r.read()))
-              except Exception as e:
-                  print("NO", host, e)
+          r = urllib.request.urlopen(gameart.STEAM_ICON % ("4000", h), timeout=20); print("RES steam", r.status, len(r.read()))
           PY

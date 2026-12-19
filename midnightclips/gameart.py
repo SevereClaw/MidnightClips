@@ -19,7 +19,7 @@ from . import APP_NAME, __version__
 DETECTABLE_URL = "https://discord.com/api/v9/applications/detectable"
 STEAM_APPS_URL = "https://api.steampowered.com/ICommunityService/GetApps/v1/?"
 DISCORD_ICON = "https://cdn.discordapp.com/app-icons/%s/%s.png?size=256"
-STEAM_ICON = "https://cdn.cloudflare.steamstatic.com/steamcommunity/public/images/apps/%s/%s.jpg"
+STEAM_ICON = "https://shared.fastly.steamstatic.com/community_assets/images/apps/%s/%s.jpg"
 LIST_AGE = 7 * 24 * 3600
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 
@@ -36,20 +36,33 @@ def _norm(path):
 
 # ---------------------------------------------------------------- список игр Discord
 
+def _icon_of(app):
+    return app.get("icon_hash") or app.get("icon")
+
+
 def index_detectable(apps):
-    """{имя exe: [(хвост пути, id, icon), …]} — только приложения со значком."""
+    """{имя exe: [(хвост пути, id, значок), …]} и {"steam:<appid>": …} — только приложения со значком.
+    В списке Discord «>hl2.exe» значит «ровно это имя», «win64/gmod.exe» — конец пути к программе."""
     out = {}
     for app in apps or []:
-        icon, app_id = app.get("icon"), app.get("id")
+        icon, app_id = _icon_of(app), app.get("id")
         if not icon or not app_id:
             continue
         for ex in app.get("executables") or []:
             if ex.get("os") not in (None, "win32"):
                 continue
-            name = _norm(ex.get("name")).lstrip(">")
+            name = _norm(str(ex.get("name") or "").lstrip(">"))
             if name:
                 out.setdefault(name.rsplit("/", 1)[-1], []).append((name, str(app_id), str(icon)))
+        for sku in app.get("third_party_skus") or []:
+            if sku.get("distributor") == "steam" and sku.get("id"):
+                out.setdefault("steam:%s" % sku["id"], []).append(("", str(app_id), str(icon)))
     return out
+
+
+def discord_icon_steam(index, appid):
+    found = index.get("steam:%s" % appid) if appid else None
+    return DISCORD_ICON % found[0][1:] if found else ""
 
 
 def discord_icon(index, exe, path=""):
@@ -218,8 +231,8 @@ class GameArt:
         if apps is None:
             try:
                 apps = json.loads(_get(DETECTABLE_URL, timeout=30).decode("utf-8"))
-                small = [{"id": a.get("id"), "icon": a.get("icon"), "executables": a.get("executables")}
-                         for a in apps if a.get("icon") and a.get("executables")]
+                small = [{"id": a.get("id"), "icon": _icon_of(a), "executables": a.get("executables"),
+                          "third_party_skus": a.get("third_party_skus")} for a in apps if _icon_of(a)]
                 with open(file, "w", encoding="utf-8") as f:
                     json.dump(small, f)
                 apps = small
@@ -234,10 +247,12 @@ class GameArt:
         return self._index
 
     def find(self, exe, path=""):
-        url = discord_icon(self.detectable(), exe, path)
+        """Значок Discord (по программе, потом по номеру Steam) — большой и квадратный; если нет — значок Steam."""
+        index = self.detectable()
+        appid = steam_appid(path)
+        url = discord_icon(index, exe, path) or discord_icon_steam(index, appid)
         if url:
             return url
-        appid = steam_appid(path)
         if appid:
             icon = steam_icon_hash(appid, steam_dirs(path))
             if not icon:
