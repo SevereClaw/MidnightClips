@@ -177,7 +177,8 @@ def main():
     assert wait(lambda: d.got), "статус не дошёл"
     client, cmd, args = d.got[-1]
     assert client == "123" and cmd == "SET_ACTIVITY" and args["activity"]["details"] == "Клипаю P3R", d.got
-    assert args["pid"] == os.getpid() and p.note == "показывается"
+    assert args["pid"] == os.getpid()
+    assert wait(lambda: p.note == "показывается"), p.note   # ответ Discord приходит чуть позже, чем он записал команду
     print("подключение и статус: ok")
 
     # 4) частые смены — не чаще MIN_GAP, но последняя доходит
@@ -236,7 +237,7 @@ def main():
     assert [x for x in log if "не отвечает" in x or "не ответил" in x], log
     dz.silent = False
     assert wait(lambda: dz.got and dz.got[-1][2]["activity"].get("state") == "Сохранено: 2 клипа", 10), dz.got
-    assert p.note == "показывается", p.note
+    assert wait(lambda: p.note == "показывается"), p.note
     print("Discord молчит: ok — потом подключился сам")
     d2 = dz
     # 10) Discord перезапустили, а статус тот же — вернётся сам при повторной отправке
