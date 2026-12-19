@@ -27,6 +27,12 @@ def run_case(exe_args):
         shutil.copy(whoami, os.path.join(folder, "MidnightClips.exe"))
         with open(os.path.join(folder, "_internal", "version.txt"), "w") as f:
             f.write(mark)
+    # движок захвата из папки программы не закрылся вместе с ней: его файл занят, установщик должен его закрыть
+    ping = os.path.join(os.environ["SystemRoot"], "System32", "PING.EXE")
+    for folder in (dst, src):
+        shutil.copy(ping, os.path.join(folder, "_internal", "mccap.exe"))
+    stuck = subprocess.Popen([os.path.join(dst, "_internal", "mccap.exe"), "-n", "120", "127.0.0.1"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     waiter = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(4)"])
     updater.launch_script(updater.build_script(waiter.pid, src, dst, tmp, log, exe_args), tmp)
     deadline = time.time() + 90
@@ -39,6 +45,7 @@ def run_case(exe_args):
         time.sleep(1)
     print("--- args=%r\n%s" % (exe_args, text))
     assert "copied: True" in text, "файлы не скопированы"
+    assert "stop mccap" in text and stuck.poll() is not None, "оставшийся движок захвата не закрыт"
     assert "started" in text and "start failed" not in text, "программа не запущена"
     assert open(os.path.join(dst, "_internal", "version.txt")).read() == "new", "осталась старая версия"
     assert not os.path.exists(tmp), "временная папка не убрана"

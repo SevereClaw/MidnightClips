@@ -35,8 +35,19 @@ function Log($m) {
 Log "update start: $src -> $dst"
 try { Wait-Process -Id $procId -Timeout 40 -ErrorAction SilentlyContinue } catch {}
 Start-Sleep -Milliseconds 700
+# Движок захвата, ffmpeg и прочее из папки программы могли не закрыться вместе с ней — тогда их файлы
+# заняты и копирование не проходит (обновление «не доходило»). Закрываем всё, что запущено из этой папки.
+try {
+  $root = (Resolve-Path -LiteralPath $dst).Path.TrimEnd('\') + '\'
+  $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) })
+  foreach ($p in $left) {
+    Log ("stop " + $p.ProcessName + " (" + $p.Id + ")")
+    try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { Log ("stop failed: " + $_.Exception.Message) }
+  }
+  if ($left.Count -gt 0) { Start-Sleep -Milliseconds 1200 }
+} catch { Log ("process check failed: " + $_.Exception.Message) }
 $ok = $false
-for ($i = 0; $i -lt 8 -and -not $ok; $i++) {
+for ($i = 0; $i -lt 15 -and -not $ok; $i++) {
   try { Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force -ErrorAction Stop; $ok = $true }
   catch { Log ("copy failed: " + $_.Exception.Message); Start-Sleep -Seconds 2 }
 }
@@ -129,14 +140,20 @@ class Updater:
         if not self._lock.acquire(False):
             return self.status == "ready"
         try:
-            if self.status == "ready":
-                return True
-            self._set("checking")
+            ready = self.status == "ready" and self._src
+            if not ready:
+                self._set("checking")
             try:
                 tag, url = self.fetch_latest()
             except Exception as exc:
+                if ready:
+                    return True   # уже скачанная версия никуда не делась
                 self._set("error", "Не удалось проверить обновления: %s" % exc)
                 return False
+            if ready and parse_version(tag) <= parse_version(self.latest):
+                return True       # скачанная — и есть последняя
+            if ready:             # пока ждали установки, вышла ещё новее — качаем её, а не ставим старую
+                self._cleanup()
             if not url or parse_version(tag) <= parse_version(__version__):
                 self._set("current")
                 return False
@@ -177,21 +194,46 @@ class Updater:
 
     # ------------------------------------------------------------ установка
 
-    def already_tried(self):
-        """Эту версию уже пытались поставить, а запущена всё ещё старая (например, папка только для чтения)."""
+    def _attempt(self):
         try:
             with open(self._marker, "r", encoding="utf-8") as f:
-                return json.load(f).get("version") == self.latest
+                data = json.load(f)
+            return data if isinstance(data, dict) else {}
         except (OSError, ValueError):
-            return False
+            return {}
+
+    def already_tried(self):
+        """Эту версию уже дважды пытались поставить, а запущена всё ещё старая (например, папка только
+        для чтения) — сама больше не пробуем, чтобы не перезапускаться по кругу. Кнопка «Обновить» работает.
+        Раньше хватало одной неудачи — и версия, которая не встала из-за занятого файла, не ставилась уже никогда."""
+        data = self._attempt()
+        return data.get("version") == self.latest and int(data.get("tries", 1)) >= 2
+
+    def failed_before(self):
+        """Текст для окна, если прошлая установка не дошла: (версия, причина из журнала) или None."""
+        data = self._attempt()
+        version = data.get("version") or ""
+        if not version or parse_version(version) <= parse_version(__version__):
+            return None
+        reason = ""
+        try:
+            with open(self._log, "r", encoding="utf-8-sig", errors="replace") as f:
+                lines = [line.strip() for line in f.readlines()[-40:]]
+            fails = [line.split(" ", 2)[-1] for line in lines if "failed" in line]
+            reason = fails[-1] if fails else ""
+        except OSError:
+            pass
+        return version, reason
 
     def apply(self, exe_args=""):
         """Запустить установщик. После этого программа должна сразу завершиться."""
         if self.status != "ready" or not self._src:
             return False
         try:
+            before = self._attempt()
+            tries = int(before.get("tries", 1)) + 1 if before.get("version") == self.latest else 1
             with open(self._marker, "w", encoding="utf-8") as f:
-                json.dump({"version": self.latest, "time": time.time()}, f)
+                json.dump({"version": self.latest, "time": time.time(), "tries": tries}, f)
             text = build_script(os.getpid(), self._src, self.install_dir, self._tmp,
                                 self._log, exe_args)
             launch_script(text, self._tmp)

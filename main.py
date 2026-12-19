@@ -323,17 +323,43 @@ class App:
             self.push("cleaned", {"count": count, "bytes": freed})
 
     def update_loop(self):
-        """При запуске — проверить и сразу обновиться; дальше проверять раз в 6 часов."""
+        """При запуске — проверить и сразу обновиться; дальше проверять каждый час. Новая версия, вышедшая
+        пока программа открыта, ставится, когда программа свободна (не идёт запись, окно клипа закрыто,
+        нет игры на экране), или кнопкой «Обновить»."""
         first = True
+        failed = self.updater.failed_before()
+        if failed:
+            self.updater.message = "Прошлое обновление до %s не установилось%s — пробую ещё раз" % (
+                failed[0], (": " + failed[1]) if failed[1] else "")
+            self.recorder._log("обновление: " + self.updater.message)
+        told = ""
         while not self.quitting:
             if self.cfg["auto_update"]:
                 ready = self.updater.check()
-                if ready and first and not self.updater.already_tried() \
-                        and self.recorder.recording_since is None:
+                if ready and not self.updater.already_tried() and self.recorder.recording_since is None \
+                        and (first or self.update_idle()):
                     self.apply_update()
                     return
+                if ready and told != self.updater.latest and self.cfg["toast"]:
+                    told = self.updater.latest
+                    self.toast.show("Готово обновление %s" % told, "Поставлю, когда закончите играть, или нажмите «Обновить» в программе")
             first = False
-            time.sleep(6 * 3600)
+            for _ in range(60):   # час, но выход из программы не ждёт; готовое обновление — как только программа свободна
+                if self.quitting:
+                    return
+                time.sleep(60)
+                if (self.cfg["auto_update"] and self.updater.status == "ready" and not self.updater.already_tried()
+                        and self.update_idle()):
+                    self.apply_update()
+                    return
+
+    def update_idle(self):
+        """Можно перезапуститься незаметно: не идёт запись, не открыто окно программы и на экране нет игры."""
+        try:
+            return (self.recorder.recording_since is None and not self.visible
+                    and not winutil.detect_game(set(), set()))
+        except Exception:
+            return False
 
     def apply_update(self):
         if self.recorder.recording_since is not None:
