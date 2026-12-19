@@ -38,6 +38,8 @@ def main():
     assert gameart.discord_icon_steam(idx, "777") == gameart.DISCORD_ICON % ("500", "steamonly")
     assert gameart.discord_icon_steam(idx, "4000") == gameart.DISCORD_ICON % ("100", "gmodicon")
     assert gameart.discord_icon_steam(idx, "1") == "" and gameart.discord_icon_steam(idx, "") == ""
+    assert gameart.steam_of(idx, "gmod.exe", r"E:\Games\GarrysMod\bin\win64\gmod.exe") == "4000"
+    assert gameart.steam_of(idx, "DyingLightGame_x64_rwdi.exe") == "", "у этой игры в Discord нет номера Steam"
     print("список Discord: ok")
 
     root = tempfile.mkdtemp(prefix="mc_art_")
@@ -64,8 +66,10 @@ def main():
     os.makedirs(cdir)
     with open(os.path.join(cdir, "discord_games.json"), "w", encoding="utf-8") as f:
         json.dump(APPS, f)
-    real_dirs = gameart.steam_dirs
+    real_dirs, real_online = gameart.steam_dirs, gameart.steam_icon_online
     gameart.steam_dirs = lambda path="": [steam]
+    asked = []
+    gameart.steam_icon_online = lambda appid: asked.append(appid) or ("f" * 40 if appid == "4000" else "")
     found = []
     art = gameart.GameArt(cdir, on_found=lambda: found.append(1))
     assert art.url("some.exe", game) == ""
@@ -77,11 +81,19 @@ def main():
     end = time.time() + 5
     while len(found) < 2 and time.time() < end:
         time.sleep(0.05)
-    assert art.url("gmod.exe") == gameart.DISCORD_ICON % ("100", "gmodicon")
+    # игра из Steam, но не из этой библиотеки: номер — из списка Discord, значок — из Steam
+    assert art.url("gmod.exe") == gameart.STEAM_ICON % ("4000", "f" * 40), art._known
+    assert asked == ["4000"], asked
+    # игра не из Steam — значок из списка Discord
+    assert art.url("dyinglightgame_x64_rwdi.exe", r"C:\DL2\ph\work\bin\x64\DyingLightGame_x64_rwdi.exe") == ""
+    end = time.time() + 5
+    while len(found) < 3 and time.time() < end:
+        time.sleep(0.05)
+    assert art.url("dyinglightgame_x64_rwdi.exe") == gameart.DISCORD_ICON % ("300", "dl2icon"), art._known
     # кэш на диске: новый запуск знает значки сразу
     again = gameart.GameArt(cdir)
-    assert again.url("gmod.exe") == gameart.DISCORD_ICON % ("100", "gmodicon")
-    gameart.steam_dirs = real_dirs
+    assert again.url("gmod.exe") == gameart.STEAM_ICON % ("4000", "f" * 40)
+    gameart.steam_dirs, gameart.steam_icon_online = real_dirs, real_online
     print("поиск в фоне и кэш: ok")
     print("ВСЁ ПРОШЛО")
 

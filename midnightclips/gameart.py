@@ -37,45 +37,57 @@ def _norm(path):
 # ---------------------------------------------------------------- список игр Discord
 
 def _icon_of(app):
-    return app.get("icon_hash") or app.get("icon")
+    return app.get("icon_hash") or app.get("icon") or ""
 
 
 def index_detectable(apps):
-    """{имя exe: [(хвост пути, id, значок), …]} и {"steam:<appid>": …} — только приложения со значком.
+    """Из списка Discord: {"exe": {имя exe: [(хвост пути, id, значок), …]}, "steam": {id: номер в Steam},
+    "icon_by_steam": {номер в Steam: (id, значок)}}.
     В списке Discord «>hl2.exe» значит «ровно это имя», «win64/gmod.exe» — конец пути к программе."""
-    out = {}
+    by_exe, steam, by_steam = {}, {}, {}
     for app in apps or []:
-        icon, app_id = _icon_of(app), app.get("id")
-        if not icon or not app_id:
+        app_id, icon = str(app.get("id") or ""), str(_icon_of(app))
+        if not app_id:
             continue
         for ex in app.get("executables") or []:
             if ex.get("os") not in (None, "win32"):
                 continue
             name = _norm(str(ex.get("name") or "").lstrip(">"))
             if name:
-                out.setdefault(name.rsplit("/", 1)[-1], []).append((name, str(app_id), str(icon)))
+                by_exe.setdefault(name.rsplit("/", 1)[-1], []).append((name, app_id, icon))
         for sku in app.get("third_party_skus") or []:
-            if sku.get("distributor") == "steam" and sku.get("id"):
-                out.setdefault("steam:%s" % sku["id"], []).append(("", str(app_id), str(icon)))
-    return out
+            if sku.get("distributor") == "steam" and str(sku.get("id") or "").isdigit():
+                steam.setdefault(app_id, str(sku["id"]))
+                if icon:
+                    by_steam.setdefault(str(sku["id"]), (app_id, icon))
+    return {"exe": by_exe, "steam": steam, "icon_by_steam": by_steam}
 
 
-def discord_icon_steam(index, appid):
-    found = index.get("steam:%s" % appid) if appid else None
-    return DISCORD_ICON % found[0][1:] if found else ""
-
-
-def discord_icon(index, exe, path=""):
-    """Значок из списка Discord. Имя программы у разных игр бывает одинаковым (hl2.exe, game.exe) —
-    тогда нужна игра, у которой в списке записан такой же хвост пути; иначе — только если игра одна."""
-    found = index.get(_norm(exe)) or []
+def _pick(index, exe, path):
+    """Какая игра из списка Discord запущена: (хвост пути, id, значок) или None. Имя программы у разных игр
+    бывает одинаковым (hl2.exe, game.exe) — тогда нужна игра с таким же концом пути; иначе — только если игра одна."""
+    found = index["exe"].get(_norm(exe)) or []
     full = _norm(path)
     tails = [f for f in found if "/" in f[0] and full.endswith("/" + f[0])]
     pick = tails or ([found[0]] if len({f[1] for f in found}) == 1 else [])
-    if not pick:
-        return ""
-    _, app_id, icon = max(pick, key=lambda f: len(f[0]))
-    return DISCORD_ICON % (app_id, icon)
+    return max(pick, key=lambda f: len(f[0])) if pick else None
+
+
+def discord_icon(index, exe, path=""):
+    """Значок игры из списка Discord или ""."""
+    got = _pick(index, exe, path)
+    return DISCORD_ICON % (got[1], got[2]) if got and got[2] else ""
+
+
+def steam_of(index, exe, path=""):
+    """Номер игры в Steam по списку Discord (у игр там записаны их номера в магазинах) или ""."""
+    got = _pick(index, exe, path)
+    return index["steam"].get(got[1], "") if got else ""
+
+
+def discord_icon_steam(index, appid):
+    got = index["icon_by_steam"].get(str(appid)) if appid else None
+    return DISCORD_ICON % got if got else ""
 
 
 # ---------------------------------------------------------------- Steam
@@ -232,7 +244,8 @@ class GameArt:
             try:
                 apps = json.loads(_get(DETECTABLE_URL, timeout=30).decode("utf-8"))
                 small = [{"id": a.get("id"), "icon": _icon_of(a), "executables": a.get("executables"),
-                          "third_party_skus": a.get("third_party_skus")} for a in apps if _icon_of(a)]
+                          "third_party_skus": a.get("third_party_skus")} for a in apps
+                         if a.get("executables") or a.get("third_party_skus")]
                 with open(file, "w", encoding="utf-8") as f:
                     json.dump(small, f)
                 apps = small
@@ -247,12 +260,10 @@ class GameArt:
         return self._index
 
     def find(self, exe, path=""):
-        """Значок Discord (по программе, потом по номеру Steam) — большой и квадратный; если нет — значок Steam."""
+        """Номер игры в Steam — из её папки или из списка Discord; по нему значок Steam (он точно открывается
+        снаружи). Игре не из Steam — значок из списка Discord."""
         index = self.detectable()
-        appid = steam_appid(path)
-        url = discord_icon(index, exe, path) or discord_icon_steam(index, appid)
-        if url:
-            return url
+        appid = steam_appid(path) or steam_of(index, exe, path)
         if appid:
             icon = steam_icon_hash(appid, steam_dirs(path))
             if not icon:
@@ -262,4 +273,4 @@ class GameArt:
                     self._log("значок Steam %s не узнать: %s" % (appid, e))
             if icon:
                 return STEAM_ICON % (appid, icon)
-        return ""
+        return discord_icon(index, exe, path)
