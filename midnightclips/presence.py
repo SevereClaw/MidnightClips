@@ -299,31 +299,31 @@ def clips_text(n):
 
 
 def activity_for(game, recording_since=None, since=None, clips=0, buffer_seconds=0, buffer_on=True,
-                 icon_url="", download_url=""):
-    """Что написать в Discord. game — название игры («» — не игра); recording_since — идёт запись.
+                 icon_url="", download_url="", game_icon=""):
+    """Что написать в Discord. game — название игры («» — не игра); recording_since — идёт запись;
+    game_icon — значок игры: маленькая картинка в правом нижнем углу большой.
     None — показывать нечего (нет игры и нет записи)."""
+    buffer = "буфер " + duration_text(buffer_seconds) if buffer_on and buffer_seconds else ""
     if recording_since is not None:
-        details = "Записываю " + game if game else "Записываю экран"
+        details = "🔴 Записываю " + game if game else "🔴 Записываю экран"
         start = recording_since
+        parts = ["Сохранено " + clips_text(clips) if clips else "Идёт запись"]
     elif game and buffer_on:
-        details = "Клипаю " + game
+        details = "🎬 Клипаю " + game
         start = since
+        parts = ["Сохранено " + clips_text(clips) if clips else "Ловлю моменты", buffer]
     else:
         return None
-    if clips:
-        state = "Сохранено: " + clips_text(clips)
-    elif recording_since is None:
-        state = "Ловлю моменты — последние " + duration_text(buffer_seconds)
-    else:
-        state = ""
-    act = {"type": 0, "details": details[:128]}
-    if state:
-        act["state"] = state[:128]
+    state = " · ".join(p for p in parts if p)
+    act = {"type": 0, "details": details[:128], "state": state[:128]}
     if start:
         act["timestamps"] = {"start": int(start * 1000)}
-    assets = {"large_text": "MidnightClips — запись клипов"}
+    assets = {"large_text": "MidnightClips — клипы из игр"}
     if icon_url:
         assets["large_image"] = icon_url
+    if game_icon and game:
+        assets["small_image"] = game_icon
+        assets["small_text"] = game[:128]
     act["assets"] = assets
     if download_url:
         act["buttons"] = [{"label": "Скачать MidnightClips", "url": download_url}]

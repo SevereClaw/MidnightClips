@@ -146,17 +146,21 @@ def wait(cond, limit=6.0):
 def main():
     # 1) тексты статуса
     a = presence.activity_for("Dying Light 2", since=1000.0, clips=0, buffer_seconds=60,
-                              icon_url="https://x/icon.png", download_url="https://x/latest")
-    assert a["details"] == "Клипаю Dying Light 2", a
-    assert a["state"] == "Ловлю моменты — последние 1 мин", a
+                              icon_url="https://x/icon.png", download_url="https://x/latest",
+                              game_icon="https://x/dl2.png")
+    assert a["details"] == "🎬 Клипаю Dying Light 2", a
+    assert a["state"] == "Ловлю моменты · буфер 1 мин", a
     assert a["timestamps"] == {"start": 1000000} and a["assets"]["large_image"] == "https://x/icon.png", a
+    assert a["assets"]["small_image"] == "https://x/dl2.png" and a["assets"]["small_text"] == "Dying Light 2", a
     assert a["buttons"] == [{"label": "Скачать MidnightClips", "url": "https://x/latest"}], a
-    assert presence.activity_for("P3R", since=5.0, clips=3, buffer_seconds=90)["state"] == "Сохранено: 3 клипа"
-    assert presence.activity_for("P3R", clips=11)["state"] == "Сохранено: 11 клипов"
-    assert presence.activity_for("P3R", clips=21)["state"] == "Сохранено: 21 клип"
+    assert "small_image" not in presence.activity_for("P3R", since=1.0)["assets"], "без значка — без маленькой картинки"
+    assert presence.activity_for("P3R", since=5.0, clips=3, buffer_seconds=90)["state"] == "Сохранено 3 клипа · буфер 1 мин 30 с"
+    assert presence.activity_for("P3R", clips=11)["state"] == "Сохранено 11 клипов"
+    assert presence.activity_for("P3R", clips=21)["state"] == "Сохранено 21 клип"
     rec = presence.activity_for("", recording_since=2000.0, buffer_seconds=60)
-    assert rec["details"] == "Записываю экран" and "state" not in rec and rec["timestamps"]["start"] == 2000000, rec
-    assert presence.activity_for("P3R", recording_since=3.0)["details"] == "Записываю P3R"
+    assert rec["details"] == "🔴 Записываю экран" and rec["state"] == "Идёт запись", rec
+    assert rec["timestamps"]["start"] == 2000000, rec
+    assert presence.activity_for("P3R", recording_since=3.0)["details"] == "🔴 Записываю P3R"
     assert presence.activity_for("", since=1.0) is None, "без игры и записи показывать нечего"
     assert presence.activity_for("P3R", buffer_on=False) is None, "буфер выключен и записи нет — не клипаю"
     print("тексты: ok")

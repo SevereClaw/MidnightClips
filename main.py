@@ -22,6 +22,7 @@ from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
 from midnightclips import games
 from midnightclips import presence
+from midnightclips import gameart
 from midnightclips.games import nice_clip_name, nice_game
 from midnightclips.tools import ClipTools
 from midnightclips.updater import REPO, Updater
@@ -100,6 +101,9 @@ class App:
         self._games_asked = set()             # чьё название уже искали
         self.presence = presence.Presence(log=lambda text: self.recorder._log(text))   # «Клипаю …» в Discord
         self._play = None                     # какая игра сейчас идёт: с каких пор и сколько клипов из неё
+        self._front_exe = ""                  # exe игры, которую последней видели на экране
+        self.art = gameart.GameArt(cache_dir(), log=lambda text: self.recorder._log(text),
+                                   on_found=lambda: self.update_presence())   # значок игры в статусе Discord
         self.syv = syv.Link()   # Steal Your Voice: мьют, эффект голоса и пресеты — в меню поверх игры
         self.tools = ClipTools(self.cfg, self.ffmpeg, os.path.join(cache_dir(), "tools"), self.on_tool_event,
                                self.log_path)
@@ -261,7 +265,9 @@ class App:
         play = self._play
         if game:
             if not play or play["game"] != game:
-                self._play = play = {"game": game, "since": now, "seen": now, "clips": 0}
+                exe = self._front_exe
+                self._play = play = {"game": game, "since": now, "seen": now, "clips": 0,
+                                     "exe": exe, "path": winutil.exe_path(exe) if exe else ""}
             play["seen"] = now
         elif play and now - play["seen"] > self.PLAY_GRACE:
             self._play = None
@@ -276,7 +282,8 @@ class App:
                 play["game"] if play else "", rec.recording_since, play["since"] if play else None,
                 play["clips"] if play else 0, int(cfg["buffer_seconds"]), bool(cfg["buffer_enabled"]),
                 icon_url="https://raw.githubusercontent.com/%s/main/assets/icon.png" % REPO,
-                download_url="https://github.com/%s/releases/latest" % REPO)
+                download_url="https://github.com/%s/releases/latest" % REPO,
+                game_icon=self.art.url(play["exe"], play["path"]) if play and play.get("exe") else "")
         self.presence.set(app_id, act)
 
     def show_on_screen(self):
@@ -315,6 +322,7 @@ class App:
             found = winutil.detect_game(include, exclude)
             exe = found[0] if found else ""
         stem = os.path.splitext(exe)[0]
+        self._front_exe = exe
         if stem:
             self.learn_game(exe)
         return nice_game(self._exe_names.get(stem, stem)) if stem else ""
