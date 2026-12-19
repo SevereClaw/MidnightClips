@@ -89,7 +89,8 @@ def monitors():
 
 
 def list_windows():
-    """Обычные окна программ: [{hwnd, title, exe, area}] — для выбора окна записи."""
+    """Обычные окна программ сверху вниз (как они лежат на экране):
+    [{hwnd, title, exe, path, area, rect, minimized, framed, overlay}] — для выбора окна записи и подписи на превью."""
     if not WIN:
         return []
     result = []
@@ -102,7 +103,8 @@ def list_windows():
         try:
             if not user32.IsWindowVisible(hwnd) or user32.GetWindow(hwnd, 4):   # 4 = GW_OWNER: диалоги пропускаем
                 return True
-            if user32.GetWindowLongW(hwnd, -20) & 0x00000080:                   # WS_EX_TOOLWINDOW
+            ex_style = user32.GetWindowLongW(hwnd, -20)
+            if ex_style & 0x00000080:                                           # WS_EX_TOOLWINDOW
                 return True
             length = user32.GetWindowTextLengthW(hwnd)
             if length <= 0:
@@ -120,20 +122,26 @@ def list_windows():
             user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
             if pid.value == own:
                 return True
-            exe = ""
+            exe = path = ""
             handle = kernel32.OpenProcess(0x1000, False, pid.value)
             if handle:
                 size = wintypes.DWORD(1024)
                 buf = ctypes.create_unicode_buffer(size.value)
                 if kernel32.QueryFullProcessImageNameW(wintypes.HANDLE(handle), 0, buf, ctypes.byref(size)):
-                    exe = os.path.basename(buf.value).lower()
+                    path = buf.value
+                    exe = os.path.basename(path).lower()
                 kernel32.CloseHandle(wintypes.HANDLE(handle))
             rect = wintypes.RECT()
             user32.GetWindowRect(hwnd, ctypes.byref(rect))
             area = max(0, rect.right - rect.left) * max(0, rect.bottom - rect.top)
             if exe and area > 0:
-                result.append({"hwnd": int(hwnd), "title": title.value, "exe": exe, "area": area,
-                               "minimized": bool(user32.IsIconic(hwnd))})
+                result.append({"hwnd": int(hwnd), "title": title.value, "exe": exe, "path": path, "area": area,
+                               "rect": (rect.left, rect.top, rect.right, rect.bottom),
+                               "minimized": bool(user32.IsIconic(hwnd)),
+                               # обычное окно с заголовком; видео во весь экран браузер показывает без него
+                               "framed": (user32.GetWindowLongW(hwnd, -16) & 0x00C00000) == 0x00C00000,
+                               # прозрачное для мыши окно поверх всего (оверлей видеокарты и т.п.) — не загораживает
+                               "overlay": bool(ex_style & 0x00000020 or ex_style & 0x08000000)})
         except Exception:
             pass
         return True
@@ -152,6 +160,45 @@ def find_window(exe):
         return None
     found = [w for w in list_windows() if w["exe"] == exe and not w["minimized"]]
     return max(found, key=lambda w: w["area"])["hwnd"] if found else None
+
+
+def exe_path(exe):
+    """Полный путь к программе, у которой сейчас открыто окно (по имени exe), или ""."""
+    exe = (exe or "").lower()
+    for w in list_windows() if exe else []:
+        if w["exe"] == exe and w.get("path"):
+            return w["path"]
+    return ""
+
+
+def media_window(monitor, apps, exe=None):
+    """Окно браузера или плеера, которое видно на мониторе записи: (exe, заголовок, во весь монитор) или None.
+    monitor — {x, y, w, h}; apps — имена exe браузеров и плееров. exe — пишется окно этой программы:
+    берём его, что бы ни лежало сверху."""
+    wins = [w for w in list_windows() if not w["minimized"]]
+    if exe:
+        own = [w for w in wins if w["exe"] == exe.lower()]
+        if not own or exe.lower() not in apps:
+            return None
+        w = max(own, key=lambda w: w["area"])
+        return w["exe"], w["title"], False
+    if not monitor:
+        return None
+    mx, my, mw, mh = monitor["x"], monitor["y"], monitor["w"], monitor["h"]
+    screen = max(1, mw * mh)
+    for w in wins:   # сверху вниз
+        if w["overlay"]:
+            continue
+        left, top, right, bottom = w["rect"]
+        shared = max(0, min(right, mx + mw) - max(left, mx)) * max(0, min(bottom, my + mh) - max(top, my))
+        if shared < 0.15 * screen:   # маленькое окно или на другом мониторе — видео не закрывает
+            continue
+        if w["exe"] in apps:
+            full = left <= mx and top <= my and right >= mx + mw and bottom >= my + mh and not w["framed"]
+            return w["exe"], w["title"], full
+        if shared >= 0.6 * screen:   # сверху большое окно другой программы — видео не видно
+            return None
+    return None
 
 
 # ---- автоопределение игры

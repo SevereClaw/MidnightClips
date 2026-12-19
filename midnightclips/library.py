@@ -9,11 +9,14 @@ import sys
 import threading
 import time
 
+from .games import nice_clip_name, nice_game
+
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
 MARKS_FILE = ".midnightclips.json"   # избранное и теги, лежит в папке клипов
-# что ещё хранится о клипе: отметки, фразы друзей, игра на экране («game») или рабочий стол («desk»), кто был в Discord
-EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "people")
+# что ещё хранится о клипе: отметки, фразы друзей, игра на экране («game») или рабочий стол («desk»),
+# что смотрели в браузере или плеере («show»), кто был в Discord
+EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "show", "people")
 
 
 class Library:
@@ -132,9 +135,10 @@ class Library:
         return self._set_mark(path, voices_vol=clean)
 
     def set_activity(self, path, summary):
-        """Что было на экране: {"game": имя} или {"desk": True} (см. activity.Activity.summary)."""
+        """Что было на экране: {"game": имя} или {"desk": True, "show": что смотрели} (см. activity.Activity.summary)."""
         summary = summary or {}
-        return self._set_mark(path, game=str(summary.get("game") or "")[:60], desk=bool(summary.get("desk")))
+        return self._set_mark(path, game=str(summary.get("game") or "")[:60], desk=bool(summary.get("desk")),
+                              show=str(summary.get("show") or "")[:60])
 
     def set_people(self, path, names):
         """Кто сидел со мной в голосовом канале Discord за время клипа — по порядку, без повторов."""
@@ -242,12 +246,15 @@ class Library:
                     "voices": list(mark.get("voices") or []),
                     "voices_off": list(mark.get("voices_off") or []),
                     "voices_vol": dict(mark.get("voices_vol") or {}),
-                    "shown_game": mark.get("game") or "",     # игра, которая была на экране
+                    "shown_game": nice_game(mark.get("game") or ""),   # игра, которая была на экране
                     "desk": bool(mark.get("desk")),           # часто был рабочий стол или Discord
+                    "show": mark.get("show") or "",           # что смотрели в браузере или плеере
                     "people": list(mark.get("people") or []), # кто был со мной в Discord
                     "path": path,
                     "name": os.path.splitext(name)[0],
+                    "title": nice_clip_name(os.path.splitext(name)[0]),   # имя для показа: игра вместо имени программы
                     "game": "" if rel == "." else rel.split(os.sep)[0],
+                    "game_title": nice_game("" if rel == "." else rel.split(os.sep)[0]),
                     "size": stat.st_size,
                     "mtime": stat.st_mtime,
                     "duration": self._meta.get(key, {}).get("duration"),

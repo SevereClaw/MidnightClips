@@ -305,6 +305,9 @@ select { padding-right: 6px; max-width: 320px; }
   clip-path: polygon(0 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
 .badge-rec { max-width: 78%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badge-rec b { font-weight: 700; }
+.badge-rec { text-align: left; }
+.badge-rec.has-show { max-width: 92%; }   /* вторая строка — что смотрели: ей нужно место */
+.badge-show { display: block; font-weight: 700; font-size: 12px; overflow: hidden; text-overflow: ellipsis; }
 .badge-people { font-weight: 400; font-size: 11.5px; margin-left: 6px; opacity: .9; }
 .badge-people::before { content: "· "; }
 .pick {

@@ -18,11 +18,14 @@ const demo = {
     ["P3R 2026-11-12 21-40-03", "P3R", 60, 88e6, 0], ["P3R 2026-11-12 21-12-47", "P3R", 60, 91e6, 0],
     ["hl2 запись 2026-11-11 19-05-10", "hl2", 754, 1.1e9, 1], ["Тройное убийство", "cs2", 30, 44e6, 0],
     ["cs2 2026-11-10 23-58-31", "cs2", 30, 46e6, 0], ["Рабочий стол 2026-11-09 14-02-00", "Рабочий стол", 15, 9e6, 0],
+    ["firefox 2026-11-08 23-27-14", "firefox", 61, 307e6, 0], ["DyingLightGame_x64_rwdi 2026-11-07 22-10-05", "DyingLightGame_x64_rwdi", 60, 120e6, 0],
   ].map((c, i) => ({ path: "demo" + i, name: c[0], game: c[1], duration: c[2], size: c[3], recording: !!c[4], mtime: Date.now() / 1000 - i * 5400,
     favorite: i === 0 || i === 3, markers: i === 0 ? [5.5, 18.2, 33] : [],
     voices: i === 0 ? [{ name: "Вася", s: 2, e: 4.5 }, { name: "Петя", s: 6, e: 9 }, { name: "Вася", s: 12, e: 13.2 }, { name: "Петя", s: 12.8, e: 16 }, { name: "Вася", s: 24, e: 29 }] : [],
-    shown_game: ["P3R", "", "", "", "", ""][i], desk: i === 2 || i === 5, people: i === 2 ? ["Вася", "Петя", "Лёша"] : [],
-    voices_off: i === 0 ? ["Вася"] : [], voices_vol: i === 0 ? { "Петя": 0.4 } : {}, tags: [["босс"], [], [], ["эйс", "смешное"], ["эйс"], []][i] })),
+    shown_game: ["P3R", "", "", "", "", "", "", "Dying Light 2"][i], desk: i === 2 || i === 5 || i === 6,
+    show: i === 6 ? "Невероятные приключения ДжоДжо" : "", people: i === 2 ? ["Вася", "Петя", "Лёша"] : i === 6 ? ["Мама Максима"] : [],
+    title: i === 7 ? "Dying Light 2 2026-11-07 22-10-05" : "", game_title: i === 7 ? "Dying Light 2" : "",
+    voices_off: i === 0 ? ["Вася"] : [], voices_vol: i === 0 ? { "Петя": 0.4 } : {}, tags: [["босс"], [], [], ["эйс", "смешное"], ["эйс"], [], [], []][i] })),
 };
 const demoApi = {
   get_state: async () => ({ state: "on", message: "", encoder: "NVIDIA NVENC", capture: "Desktop Duplication", audio_note: "", window_active: true, buffer_in_memory: true, buffer_mb: 99, fps_real: 59.8, fps_target: 60, slow: false, fallback: false, recording: !!demo.rec, hotkeys: { clip: true, record: true }, version: "демо", update: { status: "ready", latest: "0.1.7", current: "0.1.5", message: "" } }),
@@ -60,7 +63,7 @@ const demoApi = {
   },
   save_clip: async () => { setTimeout(() => window.onBackendEvent("saving", {}), 50); setTimeout(() => window.onBackendEvent("saved", { kind: "clip", path: "Клип.mp4" }), 900); },
   toggle_record: async () => { demo.rec = !demo.rec; window.onBackendEvent("state", { state: "on", encoder: "NVIDIA NVENC", capture: "Desktop Duplication", recording: demo.rec, recording_since: Date.now() / 1000 }); },
-  rename_clip: async (p, n) => { demo.clips.find((c) => c.path === p).name = n; return p; },
+  rename_clip: async (p, n) => { Object.assign(demo.clips.find((c) => c.path === p), { name: n, title: "" }); return p; },
   delete_clip: async (p) => { demo.clips = demo.clips.filter((c) => c.path !== p); return true; },
   copy_clip: async () => true,
   pick_sound: async () => demo.settings,
@@ -299,7 +302,8 @@ window.onBackendEvent = (kind, data) => {
 // Подпись в углу превью: название игры, которая была на экране, — или «запись» и кто сидел со мной в Discord,
 // если на экране часто был рабочий стол или Discord. У старых клипов, где это не запомнено, — по папке игры.
 const DESK_FOLDERS = ["рабочий стол", "discord"];
-// имя программы → название игры (так же, как midnightclips/games.py): gmod_win64 → Garry's Mod
+// имя программы → название игры. Настоящие названия даёт программа (clip.title, game_title, shown_game:
+// из Steam и т.п., см. midnightclips/games.py); этот список — только для демо-режима в браузере.
 const GAME_NAMES = [[/gmod/i, "Garry's Mod"]];
 function niceGame(name) {
   const text = String(name || "");
@@ -311,9 +315,15 @@ function niceName(name) {   // для показа: файл не переиме
   GAME_NAMES.forEach(([re, nice]) => { text = text.replace(new RegExp("\\S*(?:" + re.source + ")\\S*", "gi"), () => nice); });
   return text;
 }
+function clipName(clip) { return clip.title || niceName(clip.name); }   // «DyingLightGame_x64_rwdi …» → «Dying Light 2 …»
+function folderGame(clip) { return clip.game ? clip.game_title || niceGame(clip.game) : ""; }
+function shownGame(clip) {   // игра на превью: что было на экране, а у старых клипов — папка игры
+  if (clip.desk) return "";
+  const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? folderGame(clip) : "";
+  return niceGame(clip.shown_game) || folder;
+}
 function clipLabel(clip) {
-  const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? clip.game : "";
-  const game = niceGame(clip.desk ? "" : clip.shown_game || folder);
+  const game = shownGame(clip);
   const el = document.createElement("span");
   el.className = "badge badge-rec";
   if (game) {
@@ -325,14 +335,24 @@ function clipLabel(clip) {
   const word = document.createElement("b");
   word.textContent = "запись";
   el.appendChild(word);
+  const tips = [];
   const people = clip.people || [];
   if (people.length) {
     const who = document.createElement("span");
     who.className = "badge-people";
     who.textContent = people.join(", ");
     el.appendChild(who);
-    el.title = "В Discord со мной: " + people.join(", ");
+    tips.push("В Discord со мной: " + people.join(", "));
   }
+  if (clip.show) {   // что смотрели в браузере или плеере — второй строкой под «запись · друзья»
+    const show = document.createElement("span");
+    show.className = "badge-show";
+    show.textContent = clip.show;
+    el.appendChild(show);
+    el.classList.add("has-show");
+    tips.unshift("На экране: " + clip.show);
+  }
+  if (tips.length) el.title = tips.join("\n");
   return el;
 }
 
@@ -353,7 +373,7 @@ const thumbObserver = new IntersectionObserver((entries) => {
 }, { rootMargin: "200px" });
 
 function renderChips() {
-  const games = [...new Set(clips.map((c) => niceGame(c.game)).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
+  const games = [...new Set(clips.map(folderGame).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
   const tags = [...new Set(clips.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "ru"));
   const hasFav = clips.some((c) => c.favorite);
   const box = $("chips");
@@ -380,9 +400,10 @@ function renderClips() {
   const query = $("search").value.trim().toLowerCase();
   const grid = $("grid");
   grid.innerHTML = "";
-  const shown = clips.filter((c) => (!gameFilter || niceGame(c.game) === gameFilter)
+  const shown = clips.filter((c) => (!gameFilter || folderGame(c) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
-    && (!query || c.name.toLowerCase().includes(query) || niceName(c.name).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
+    && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
+      || (c.show || "").toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
   $("empty").hidden = clips.length > 0;
   shownClips = shown;
   shown.forEach((clip) => {
@@ -442,7 +463,7 @@ function renderClips() {
 
     const name = document.createElement("div");
     name.className = "card-name";
-    name.textContent = niceName(clip.name);
+    name.textContent = clipName(clip);
     name.title = clip.name;
     const meta = document.createElement("div");
     meta.className = "card-meta";
@@ -1258,12 +1279,12 @@ function stepClip(direction) {
 // имя, которое программа дала сама («gmod_win64 2026-12-17 08-11-46»): в заголовке вместо него — игра
 const AUTO_NAME = /\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d(?: \(\d+\))?$/;
 function editorTitle(clip) {
-  const folder = clip.game && !DESK_FOLDERS.includes(clip.game.toLowerCase()) ? clip.game : "";
-  const game = niceGame(clip.desk ? "" : clip.shown_game || folder);
-  if (!AUTO_NAME.test(clip.name)) return niceName(clip.name);
-  // имя без даты: «gmod_win64 2026-12-17 08-11-46» → «Garry's Mod»; у «Клип …» и «Запись …» — само слово
-  const stem = niceName(clip.name.replace(AUTO_NAME, "").replace(/\s*запись$/i, "").trim());
-  return game || stem || (clip.recording ? "Запись" : "Клип");
+  const game = shownGame(clip);
+  if (!AUTO_NAME.test(clip.name)) return clipName(clip);
+  // имя без даты: «gmod_win64 2026-12-17 08-11-46» → «Garry's Mod»; у «Клип …» и «Запись …» — само слово;
+  // смотрели видео — его название («firefox …» → «ДжоДжо»)
+  const stem = clipName(clip).replace(AUTO_NAME, "").replace(/\s*запись$/i, "").trim();
+  return game || clip.show || stem || (clip.recording ? "Запись" : "Клип");
 }
 
 // ---------------------------------------------------------------- звуковая волна на шкале
@@ -1301,7 +1322,7 @@ async function renameInEditor() {
   const target = await api.rename_clip(clip.path, value);
   if (!target) flash("Не удалось переименовать: такое имя уже есть или в нём недопустимые знаки", true);
   await loadClips();
-  const fresh = shownClips.find((c) => c.path === (target || clip.path)) || Object.assign({}, clip, target ? { path: target, name: value } : {});
+  const fresh = shownClips.find((c) => c.path === (target || clip.path)) || Object.assign({}, clip, target ? { path: target, name: value, title: "" } : {});
   edRestore = keep;
   edSeekTo = keep.t;
   await openEditor(fresh, true);
@@ -1516,7 +1537,7 @@ async function runAction(action) {
   if (action === "link") {   // загрузка в хранилище — тоже в фоне, ссылка сама попадёт в буфер обмена
     const id = await api.clip_action(edClip.path, "link", a, b, pickedTracks(), parts, null);
     if (!id) { flash("Не получилось поставить клип в очередь", true); return; }
-    sendUpsert({ id, name: niceName(edClip.name), channel: "ссылка", stage: "Готовлю…", percent: null });
+    sendUpsert({ id, name: clipName(edClip), channel: "ссылка", stage: "Готовлю…", percent: null });
     osd("Загружаю → ссылка");
     return;
   }
@@ -1526,7 +1547,7 @@ async function runAction(action) {
     const ch = chans.find((c) => c.url === $("edChannel").value) || chans[0];
     const id = await api.clip_action(edClip.path, "send", a, b, pickedTracks(), parts, ch.url);
     if (!id) { flash("Не получилось поставить клип в очередь", true); return; }
-    sendUpsert({ id, name: niceName(edClip.name), channel: ch.name, stage: "Готовлю…", percent: null });
+    sendUpsert({ id, name: clipName(edClip), channel: ch.name, stage: "Готовлю…", percent: null });
     settings.discord_channel = ch.url;
     osd("В очередь → " + ch.name);
     return;
@@ -1745,7 +1766,7 @@ async function sendWhole(paths, anchor) {
   const jobs = (await api.send_clips(paths, ch.url)) || [];
   jobs.forEach((j) => {
     const clip = clips.find((c) => c.path === j.path);
-    sendUpsert({ id: j.id, name: clip ? niceName(clip.name) : j.path, channel: ch.name, stage: "В очереди…", percent: null });
+    sendUpsert({ id: j.id, name: clip ? clipName(clip) : j.path, channel: ch.name, stage: "В очереди…", percent: null });
   });
   if (!jobs.length) { flash("Не получилось поставить в очередь", true); return false; }
   settings.discord_channel = ch.url;

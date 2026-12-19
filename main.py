@@ -20,6 +20,7 @@ from midnightclips import activity, storage
 from midnightclips import syv
 from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
+from midnightclips import games
 from midnightclips.games import nice_clip_name, nice_game
 from midnightclips.tools import ClipTools
 from midnightclips.updater import Updater
@@ -94,6 +95,8 @@ class App:
         self.mover = storage.Mover(self.on_move_event)
         self.activity = activity.Activity()   # игра или рабочий стол на экране — для подписи на превью
         self._exe_names = {}
+        games.load(data_dir())                # названия игр, которые программа уже узнала (из Steam и т.п.)
+        self._games_asked = set()             # чьё название уже искали
         self.syv = syv.Link()   # Steal Your Voice: мьют, эффект голоса и пресеты — в меню поверх игры
         self.tools = ClipTools(self.cfg, self.ffmpeg, os.path.join(cache_dir(), "tools"), self.on_tool_event,
                                self.log_path)
@@ -197,15 +200,36 @@ class App:
         threading.Thread(target=self.activity_loop, daemon=True, name="activity").start()
 
     def activity_loop(self):
-        """Раз в пару секунд — что сейчас попадает в запись: игра или рабочий стол / Discord.
-        По этому на превью клипа пишется название игры или «запись»."""
+        """Раз в пару секунд — что сейчас попадает в запись: игра или рабочий стол / Discord, а если на экране
+        браузер или плеер — что в нём смотрят. По этому на превью клипа пишется название игры
+        или «запись · ДжоДжо»."""
         while not self.quitting:
             try:
                 if self.recorder.state == "on":
-                    self.activity.add(time.time(), self.game_on_screen())
+                    game = self.game_on_screen()
+                    self.activity.add(time.time(), game, "" if game else self.show_on_screen())
             except Exception:
                 pass
             time.sleep(activity.INTERVAL)
+
+    def show_on_screen(self):
+        """Что смотрят в браузере или плеере, который сейчас в записи, или ""."""
+        rec = self.recorder
+        exe = None
+        if rec.window_active:   # пишется окно программы
+            exe = ((rec._game_exe if self.cfg["capture_target"] == "game" else self.cfg["window_exe"]) or "").lower()
+        found = winutil.media_window(self.monitor_rect(), games.BROWSERS | games.PLAYERS, exe)
+        return games.show_title(*found) if found else ""
+
+    def learn_game(self, exe):
+        """Узнать настоящее название игры по её папке (у Steam — из appmanifest) — один раз на программу."""
+        key = (exe or "").lower()
+        if not key or key in self._games_asked:
+            return
+        self._games_asked.add(key)
+        title = games.title_from_path(winutil.exe_path(key))
+        if title and games.learn(key, title):
+            self.recorder._log("название игры: %s → %s" % (key, title))
 
     def game_on_screen(self):
         """Имя игры, которая сейчас в записи, или "" — на экране не игра."""
@@ -224,6 +248,8 @@ class App:
             found = winutil.detect_game(include, exclude)
             exe = found[0] if found else ""
         stem = os.path.splitext(exe)[0]
+        if stem:
+            self.learn_game(exe)
         return nice_game(self._exe_names.get(stem, stem)) if stem else ""
 
     def syv_mic_loop(self):
