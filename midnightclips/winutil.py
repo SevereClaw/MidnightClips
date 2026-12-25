@@ -4,6 +4,7 @@ import os
 import time
 import subprocess
 import sys
+import threading
 
 from . import APP_NAME
 
@@ -50,6 +51,95 @@ def single_instance():
     kernel32.CreateMutexW.restype = wintypes.HANDLE
     _mutex = kernel32.CreateMutexW(None, False, "Local\\%s_single_instance" % APP_NAME)
     return ctypes.get_last_error() != 183  # ERROR_ALREADY_EXISTS
+
+
+# ---------------------------------------------------------------- выключение компьютера
+
+_session_end = threading.Event()
+
+
+def quiet_errors():
+    """Системные окна «Ошибка при запуске приложения (0xc0000142)» не нужны ни нам, ни ffmpeg с движком:
+    режим наследуют запущенные программы, а об ошибке программа узнаёт по коду выхода."""
+    if WIN:
+        kernel32.SetErrorMode(kernel32.GetErrorMode() | 0x0001 | 0x0002)   # FAILCRITICALERRORS, NOGPFAULTERRORBOX
+
+
+def session_ending():
+    """Windows выключается, перезагружается или пользователь выходит из системы."""
+    return _session_end.is_set() or (WIN and bool(user32.GetSystemMetrics(0x2000)))   # SM_SHUTTINGDOWN
+
+
+def mark_session_ending():
+    _session_end.set()
+
+
+class SessionWatch(threading.Thread):
+    """Невидимое окно, которое узнаёт о выключении компьютера раньше, чем Windows закроет ffmpeg и движок.
+
+    on_ask() — Windows спрашивает, можно ли выключаться (здесь сохраняется идущая запись),
+    on_end() — выключение началось, on_cancel() — его отменили.
+    """
+
+    def __init__(self, on_ask, on_end, on_cancel):
+        super().__init__(daemon=True, name="session-watch")
+        self.on_ask, self.on_end, self.on_cancel = on_ask, on_end, on_cancel
+        self.hwnd = None
+        self.ready = threading.Event()
+
+    def _call(self, func):
+        try:
+            func()
+        except Exception:
+            pass   # выключению компьютера ничего не должно мешать
+
+    def _message(self, hwnd, msg, wparam, lparam):
+        if msg == 0x0011:     # WM_QUERYENDSESSION
+            _session_end.set()
+            user32.ShutdownBlockReasonCreate(hwnd, "Сохраняю запись")   # видно, только если это затянулось
+            self._call(self.on_ask)
+            user32.ShutdownBlockReasonDestroy(hwnd)
+            return 1
+        if msg == 0x0016:     # WM_ENDSESSION
+            if wparam:
+                self._call(self.on_end)
+            else:
+                _session_end.clear()
+                self._call(self.on_cancel)
+            return 0
+        return user32.DefWindowProcW(hwnd, msg, wparam, lparam)
+
+    def run(self):
+        if not WIN:
+            return
+        proc_type = ctypes.WINFUNCTYPE(ctypes.c_ssize_t, wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM)
+
+        class WNDCLASS(ctypes.Structure):
+            _fields_ = [("style", wintypes.UINT), ("lpfnWndProc", proc_type), ("cbClsExtra", ctypes.c_int),
+                        ("cbWndExtra", ctypes.c_int), ("hInstance", wintypes.HINSTANCE), ("hIcon", wintypes.HANDLE),
+                        ("hCursor", wintypes.HANDLE), ("hbrBackground", wintypes.HANDLE),
+                        ("lpszMenuName", wintypes.LPCWSTR), ("lpszClassName", wintypes.LPCWSTR)]
+
+        user32.DefWindowProcW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+        user32.DefWindowProcW.restype = ctypes.c_ssize_t
+        user32.ShutdownBlockReasonCreate.argtypes = [wintypes.HWND, wintypes.LPCWSTR]
+        user32.ShutdownBlockReasonDestroy.argtypes = [wintypes.HWND]
+        user32.CreateWindowExW.argtypes = [wintypes.DWORD, wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.DWORD] + \
+            [ctypes.c_int] * 4 + [wintypes.HWND, wintypes.HANDLE, wintypes.HINSTANCE, ctypes.c_void_p]
+        user32.CreateWindowExW.restype = wintypes.HWND
+        self._proc = proc_type(self._message)   # ссылка нужна, пока живо окно
+        cls = WNDCLASS()
+        cls.lpfnWndProc = self._proc
+        cls.lpszClassName = APP_NAME + "SessionWatch"
+        user32.RegisterClassW(ctypes.byref(cls))
+        # Обычное (не message-only) окно: иначе сообщения о выключении не приходят.
+        self.hwnd = user32.CreateWindowExW(0x80, cls.lpszClassName, "", 0x80000000, 0, 0, 0, 0, None, None, None, None)
+        # Программу Windows спрашивает раньше обычных (0x280), в том числе раньше ffmpeg и движка.
+        kernel32.SetProcessShutdownParameters(0x3FF, 0)
+        self.ready.set()
+        msg = wintypes.MSG()
+        while self.hwnd and user32.GetMessageW(ctypes.byref(msg), None, 0, 0) > 0:
+            user32.DispatchMessageW(ctypes.byref(msg))
 
 
 def message_box(text, title=APP_NAME):

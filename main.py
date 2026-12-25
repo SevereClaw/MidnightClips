@@ -112,6 +112,9 @@ class App:
             self.cfg, self.ffmpeg, os.path.join(cache_dir(), "buffer"), self.log_path,
             self.on_event, winutil.monitors, self.overlay_diag, find_engine(self.res), winutil.find_window,
             winutil.detect_game)
+        self.recorder.session_ending = winutil.session_ending
+        self.session = winutil.SessionWatch(self.on_session_ask, self.on_session_end, self.on_session_kept)
+        self._cut_recording = None   # запись, сохранённая перед выключением компьютера
         self.tools.encoders = self.recorder_encoders   # склейка кодирует той же видеокартой, что и запись
 
     # ---------------------------------------------------------------- запуск
@@ -190,6 +193,8 @@ class App:
 
     def on_start(self):
         """Вызывается, когда окно готово."""
+        self.session.start()
+        threading.Thread(target=self.allow_shutdown, daemon=True).start()
         threading.Thread(target=self.hwnd, daemon=True).start()
         threading.Thread(target=self.bind_file_drop, daemon=True).start()
         self.hotkeys.start()
@@ -201,6 +206,7 @@ class App:
             self.recorder.message = "Не найден ffmpeg.exe — положите его рядом с программой."
         else:
             self.recorder.start()
+            threading.Thread(target=self.recorder.finish_unsaved, daemon=True, name="unsaved").start()
         threading.Thread(target=self.update_loop, daemon=True, name="updater").start()
         threading.Thread(target=self.cleanup_loop, daemon=True, name="cleanup").start()
         threading.Thread(target=self.syv_mic_loop, daemon=True, name="syv-mic").start()
@@ -455,7 +461,43 @@ class App:
         except Exception:
             pass
 
+    def allow_shutdown(self):
+        """Крестик прячет окно в трей, но выключению компьютера окно мешать не должно."""
+        def closing(_sender, args):
+            if args.CloseReason.ToString() == "WindowsShutDown":
+                winutil.mark_session_ending()
+                args.Cancel = False
+        try:
+            for _ in range(600):   # окно создаётся в другом потоке
+                if self.window.native is not None:
+                    break
+                time.sleep(0.1)
+            self.window.native.FormClosing += closing
+        except Exception as exc:
+            self.recorder._log("окно не сообщит о выключении компьютера: %s" % exc)
+
+    def on_session_ask(self):
+        try:
+            self._cut_recording = self.recorder.save_before_shutdown() or self._cut_recording
+        except Exception as exc:
+            self.recorder._log("запись перед выключением не сохранилась: %s" % exc)
+
+    def on_session_end(self):
+        """Компьютер выключается: выйти сразу — запись уже сохранена, а буфер повтора больше не нужен."""
+        self.quitting = True
+        os._exit(0)
+
+    def on_session_kept(self):
+        """Выключение отменили — работаем дальше (захват рекордер поднимет сам)."""
+        self.recorder._log("выключение компьютера отменено")
+        if self._cut_recording:
+            self._cut_recording = None
+            self.on_event("recording", {"on": False})
+            threading.Thread(target=self.recorder.finish_unsaved, daemon=True, name="unsaved").start()
+
     def on_closing(self):
+        if winutil.session_ending():
+            return True
         if self.quitting or self.tray is None:
             self.shutdown()
             return True
@@ -1821,6 +1863,7 @@ class Api:
 
 
 def main():
+    winutil.quiet_errors()
     winutil.set_dpi_aware()
     winutil.precise_timers()
     if not winutil.single_instance():

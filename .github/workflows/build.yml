@@ -118,6 +118,10 @@ jobs:
         run: python tests/test_window_win.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить выключение компьютера (без ошибок, запись сохраняется)
+        run: python tests/test_shutdown.py
+        env:
+          PYTHONUTF8: "1"
       - name: Снимок меню поверх игры
         if: always()
         uses: actions/upload-artifact@v4

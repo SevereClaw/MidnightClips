@@ -67,6 +67,9 @@ def whole_frames(data):
     return data[:0]
 
 
+UNFINISHED = ".unfinished.ts"   # запись, которую прервало выключение компьютера
+
+
 class _PipeReader:
     """Чтение потока движка из именованного канала — с тем же видом, что и у сетевого соединения."""
 
@@ -188,6 +191,7 @@ class Recorder:
         self.fps_real = None              # сколько кадров в секунду реально успевает записываться
         self.fps_target = 0
         self.slow = False                 # захват не успевает за выбранной частотой
+        self.session_ending = lambda: False   # компьютер выключается: новых программ не запускать
 
         os.makedirs(work_dir, exist_ok=True)
         for old in glob.glob(os.path.join(work_dir, "*.ts")):
@@ -376,6 +380,9 @@ class Recorder:
         crashed = False
         upgrading = False
         while not self._stop.is_set():
+            if self.session_ending():   # ffmpeg и движок закрыла сама Windows — заново они уже не запустятся
+                time.sleep(0.2)
+                continue
             self._restart.clear()
             self._set_state("starting", "Восстанавливаю захват…" if crashed else "Включаю захват…")
             if self._encoders is None:
@@ -383,7 +390,7 @@ class Recorder:
             session = self._launch_any(retry_last=crashed and not upgrading)
             upgrading = False
             if session is None:
-                if self._stop.is_set() or self._restart.is_set():
+                if self._halted():
                     continue
                 self._set_state(
                     "error",
@@ -474,6 +481,11 @@ class Recorder:
                 # Сбой (игра сменила режим экрана, UAC, сон монитора…): буфер и идущая
                 # запись сохраняются, захват поднимается заново и продолжает с того же места.
                 crashed = True
+                if self._closed_by_windows(proc):
+                    self._wait(5)   # о выключении компьютера программа может узнать чуть позже, чем ffmpeg и движок
+                if self.session_ending():
+                    self._log("компьютер выключается — захват остановлен")
+                    continue
                 self._log("%s — перезапускаю захват, буфер и запись сохранены" % reason)
                 if self.capture == "mux" and reason.startswith(("кодировщик в движке", "движок захвата остановился", "запись зависла")):
                     now = time.time()
@@ -492,6 +504,60 @@ class Recorder:
                         self._good = None
                         self._log("кодирование в движке отключено до перезапуска программы: три сбоя за три минуты")
         self._set_state("off", "")
+
+    @staticmethod
+    def _closed_by_windows(proc):
+        """ffmpeg или движок закрыла Windows при завершении сеанса (коды CONTROL_C_EXIT и TERMINATE_PROCESS)."""
+        codes = [p.poll() for p in (proc, getattr(proc, "mc_helper", None)) if p is not None]
+        return any(c is not None and c & 0xFFFFFFFF in (0xC000013A, 0x40010004) for c in codes)
+
+    def save_before_shutdown(self):
+        """Компьютер выключается, а запись идёт: сохранить её самим, без ffmpeg — он может уже не запуститься.
+        Кусочки буфера — MPEG-TS, они складываются в один файл как есть, а mp4 из него получится при
+        следующем запуске (finish_unsaved). Возвращает путь или None."""
+        if self._rec_first is None:
+            return None
+        with self._save_lock:
+            first, title = self._rec_first, self._rec_title
+            if first is None:
+                return None
+            chosen = [p for p in self._closed_segments() if os.path.basename(p) >= first]
+            self._rec_first = None
+            self.recording_since = None
+            if not chosen:
+                return None
+            base = os.path.splitext(self._output_path(title, "Запись"))[0]
+            with open(base + UNFINISHED, "wb") as dst:
+                for path in chosen:
+                    try:
+                        self._seg_write(path, dst, partial=path == self._partial)
+                    except OSError:
+                        pass   # кусочек успели убрать
+            extra = self._track_titles() + (["-tag:v", "hvc1"] if self.encoder in HEVC_TWIN.values() else [])
+            with open(base + UNFINISHED + ".json", "w", encoding="utf-8") as f:
+                json.dump(extra, f, ensure_ascii=False)
+        self._log("компьютер выключается — запись сохранена: %s" % (base + UNFINISHED))
+        return base + UNFINISHED
+
+    def finish_unsaved(self):
+        """Записи, которые прервало выключение компьютера, — в обычные mp4."""
+        folder = glob.escape(self.cfg.clips_dir())
+        for src in glob.glob(os.path.join(folder, "*" + UNFINISHED)) + glob.glob(os.path.join(folder, "*", "*" + UNFINISHED)):
+            out_path = src[:-len(UNFINISHED)] + ".mp4"
+            try:
+                with open(src + ".json", encoding="utf-8") as f:
+                    extra = [str(x) for x in json.load(f)]
+            except (OSError, ValueError, TypeError):
+                extra = []
+            cmd = [self.ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-f", "mpegts", "-i", src,
+                   "-map", "0:v", "-map", "0:a?", "-c", "copy"] + extra + ["-movflags", "+faststart", out_path]
+            if self._run_mux(cmd, out_path):
+                self._remove(src)
+                self._remove(src + ".json")
+                self._log("запись, прерванная выключением компьютера, сохранена: %s" % out_path)
+                self.on_event("saved", {"path": out_path, "kind": "recording", "seconds": 0, "markers": []})
+            else:
+                self._remove(out_path)
 
     def _on_fallback(self):
         """Сейчас работает не лучший из доступных вариантов захвата?"""
@@ -623,12 +689,15 @@ class Recorder:
             return height < mons[idx]["h"]
         return True
 
+    def _halted(self):
+        return self._stop.is_set() or self._restart.is_set() or self.session_ending()
+
     def _launch_any(self, retry_last=False):
         if retry_last and self._good:
             # После сбоя захват экрана бывает недоступен секунду-другую — сначала
             # несколько раз пробуем тот же вариант, а не сползаем на запасной.
             for _ in range(4):
-                if self._stop.is_set() or self._restart.is_set():
+                if self._halted():
                     return None
                 session = self._launch(self._good)
                 if session:
@@ -643,7 +712,7 @@ class Recorder:
         for level in levels:
             self._degrade = level
             for cand in self._candidates():
-                if self._stop.is_set() or self._restart.is_set():
+                if self._halted():
                     return None
                 session = self._launch(cand)
                 if session:
