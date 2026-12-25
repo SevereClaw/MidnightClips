@@ -116,7 +116,9 @@
     </section>
 
     <section class="view" id="view-settings">
-      <header class="view-head"><h1>Настройки</h1></header>
+      <header class="view-head"><h1>Настройки</h1>
+        <div class="head-tools"><input type="search" id="setFind" placeholder="Найти настройку" aria-label="Найти настройку" title="Ctrl+F" spellcheck="false"></div>
+      </header>
       <nav class="set-tabs" id="setTabs" aria-label="Разделы настроек">
         <button class="set-tab" data-open="rec">Запись</button>
         <button class="set-tab" data-open="video">Видео</button>
@@ -154,7 +156,7 @@
         <label class="row"><span>Постоянно записывать последние секунды
           <small>Нужно, чтобы клип можно было сохранить уже после момента. Если выключить, клипы не сохраняются, а их горячие клавиши освобождаются. Переключается и в меню поверх игры</small></span>
           <input type="checkbox" data-key="buffer_enabled"></label>
-        <label class="row"><span>Длина клипа
+        <label class="row" data-find="время минут"><span>Длина клипа
           <small>Длинный буфер занимает много места: 30 минут в обычном качестве — около 3 ГБ</small></span>
           <select data-key="buffer_seconds" data-type="int">
             <option value="15">15 секунд</option><option value="30">30 секунд</option>
@@ -186,7 +188,7 @@
         <div class="row" id="rowWindow"><span>Программа
           <small>В запись попадает только её окно — без уведомлений и других окон поверх. Пока окно не открыто или свёрнуто, записывается весь монитор. В Windows 10 вокруг окна видна жёлтая рамка, в Windows 11 её нет</small></span>
           <select id="selWindow"><option value="">Выберите программу…</option></select></div>
-        <label class="row"><span>Кадров в секунду
+        <label class="row" data-find="fps фпс"><span>Кадров в секунду
           <small>Больше 60 имеет смысл, если монитор и игра столько выдают; нагрузка и размер клипов растут</small></span>
           <select data-key="fps" data-type="int"><option value="30">30</option><option value="60">60</option>
             <option value="90">90</option><option value="120">120</option><option value="144">144</option>
@@ -195,7 +197,7 @@
           <select data-key="height" data-type="int">
             <option value="0">Как на экране</option><option value="1080">1080p</option><option value="720">720p</option>
           </select></label>
-        <label class="row"><span>Качество
+        <label class="row" data-find="битрейт bitrate"><span>Качество
           <small>Чем выше, тем больше весит клип</small></span>
           <select data-key="bitrate_mbps" data-type="int">
             <option value="6">Лёгкое — 6 Мбит/с</option><option value="12">Обычное — 12 Мбит/с</option>
@@ -217,7 +219,7 @@
             <option value="h264_amf">AMD AMF</option><option value="h264_qsv">Intel Quick Sync</option>
             <option value="libx264">Процессор (x264)</option>
           </select></label>
-        <label class="row"><span>Способ захвата
+        <label class="row" data-find="чёрный экран"><span>Способ захвата
           <small>Если в клипе чёрный экран или рывки — попробуйте другой</small></span>
           <select data-key="capture">
             <option value="auto">Авто</option>
@@ -228,7 +230,7 @@
             <option value="dda">ffmpeg: Desktop Duplication</option>
             <option value="ddal">ffmpeg: Desktop Duplication, старый режим</option><option value="gdi">ffmpeg: GDI</option>
           </select></label>
-        <label class="row"><span>Курсор мыши в записи</span><input type="checkbox" data-key="cursor"></label>
+        <label class="row" data-find="мышка"><span>Курсор мыши в записи</span><input type="checkbox" data-key="cursor"></label>
         </details>
       </div>
 
@@ -239,13 +241,13 @@
         <label class="row"><span>Что записывать из звука
           <small>«Только отмеченные» — в запись идут лишь программы с галочкой, всё остальное в ней не слышно</small></span>
           <select data-key="audio_mode"><option value="all">Все программы</option><option value="apps">Только отмеченные</option></select></label>
-        <div class="audio-list" id="appRows"></div>
+        <div class="audio-list" id="appRows" data-find="громкость программ"></div>
         <div class="row"><span>Добавить программу в список
           <small>Здесь программы, которые звучат прямо сейчас. Громкость меняется только в записи: в наушниках всё звучит как раньше</small></span>
           <span class="row-buttons"><select id="selAddApp"><option value="">Выбрать…</option></select></span></div>
         <details class="more">
           <summary>Дополнительно<small>Отдельные дорожки, голос без эффекта, сдвиг звука</small></summary>
-        <label class="row"><span>Отдельные звуковые дорожки
+        <label class="row" data-find="треки"><span>Отдельные звуковые дорожки
           <small>Кроме общего звука в файл пишутся отдельные дорожки: микрофон, игра, каждая отмеченная программа и «остальное». В редакторе видео любую можно заглушить. Обычные плееры играют первую дорожку — общую</small></span>
           <input type="checkbox" data-key="separate_tracks"></label>
         <label class="row" id="rowCleanVoice" hidden><span>Голос без эффекта Steal Your Voice
@@ -257,7 +259,7 @@
         </details>
       </div>
 
-      <div class="panel" data-tab="keys">
+      <div class="panel" data-tab="keys" data-find="хоткеи hotkey бинды сочетания кнопки">
         <h2>Горячие клавиши</h2>
         <div class="row"><span>Сохранить клип<small class="warn" id="warnClip" hidden>Сочетание занято другой программой</small></span>
           <button class="hotkey" data-hotkey="hotkey_clip"></button></div>
@@ -289,7 +291,7 @@
       <div class="panel" data-tab="sounds">
         <h2>Сигналы</h2>
         <label class="row"><span>Звуковые сигналы</span><input type="checkbox" data-key="sound"></label>
-        <label class="row"><span>Громкость<small id="volText"></small></span>
+        <label class="row" data-find="звук сигналов"><span>Громкость<small id="volText"></small></span>
           <input type="range" class="vol" data-key="sound_volume" data-type="int" min="0" max="200" step="5"></label>
         <div id="soundRows"></div>
       </div>
@@ -373,13 +375,13 @@
           <div class="job"><span id="moveText">Переношу клипы…</span><div class="job-bar"><i id="moveFill"></i></div>
           <button class="mini" id="btnMoveCancel">Остановить</button></div></div>
         <label class="row"><span>Отдельная папка для каждой игры</span><input type="checkbox" data-key="folder_per_game"></label>
-        <label class="row"><span>Удалять старые клипы
+        <label class="row" data-find="автоочистка"><span>Удалять старые клипы
           <small>Избранное не удаляется. Клипы уходят в корзину</small></span>
           <select data-cleanup="cleanup_days">
             <option value="0">Не удалять</option><option value="7">Старше 7 дней</option><option value="14">Старше 14 дней</option>
             <option value="30">Старше 30 дней</option><option value="60">Старше 60 дней</option><option value="90">Старше 90 дней</option>
           </select></label>
-        <label class="row"><span>Предел размера папки
+        <label class="row" data-find="место автоочистка"><span>Предел размера папки
           <small>Когда клипов становится больше — самые старые уходят в корзину, кроме избранного</small></span>
           <select data-cleanup="cleanup_gb">
             <option value="0">Без предела</option><option value="5">5 ГБ</option><option value="10">10 ГБ</option><option value="20">20 ГБ</option>
@@ -392,9 +394,9 @@
 
       <div class="panel" data-tab="app">
         <h2>Программа</h2>
-        <label class="row"><span>Запускать вместе с Windows</span><input type="checkbox" data-key="autostart"></label>
+        <label class="row" data-find="автозапуск автозагрузка"><span>Запускать вместе с Windows</span><input type="checkbox" data-key="autostart"></label>
         <label class="row"><span>Уведомление в углу экрана</span><input type="checkbox" data-key="toast"></label>
-        <label class="row"><span>Точка поверх игры, пока идёт запись
+        <label class="row" data-find="индикатор"><span>Точка поверх игры, пока идёт запись
           <small>В сам клип точка не попадает. В играх в эксклюзивном полноэкранном режиме её не видно</small></span>
           <input type="checkbox" data-key="indicator"></label>
         <label class="row"><span>Где показывать точку</span>
@@ -410,6 +412,7 @@
           <span class="row-buttons"><button class="mini" id="btnRestart">Перезапустить захват</button>
           <button class="mini" id="btnLog">Журнал</button></span></div>
       </div>
+      <p class="set-none" id="setNone" hidden>Ничего не нашлось. Попробуйте другое слово, например «микрофон» или «папка».</p>
       <p class="version" id="version"></p>
     </section>
   </main>

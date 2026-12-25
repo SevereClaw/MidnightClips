@@ -554,6 +554,29 @@ function renderClips() {
     size.textContent = fmtSize(clip.size);
     meta.append(when, size);
 
+    // на виду — то, что нужно чаще всего; остальное — под «⋯» и по правой кнопке мыши
+    const copy = async () => {
+      flash((await api.copy_clip(clip.path)) ? "Скопировано — вставьте через Ctrl+V" : "Не удалось скопировать", false);
+    };
+    const more = [
+      { label: "Показать в папке", run: () => api.reveal_clip(clip.path) },
+      { label: "Теги…", run: async () => {
+        const value = await ask({ title: "Теги клипа", text: "Через запятую, например: эйс, смешное, босс", input: (clip.tags || []).join(", "), okLabel: "Сохранить" });
+        if (value == null) return;
+        await api.set_tags(clip.path, value.split(",").map((t) => t.trim()).filter(Boolean));
+        loadClips();
+      } },
+      { label: "Переименовать…", run: async () => {
+        const value = await ask({ title: "Переименовать клип", input: clip.name, okLabel: "Переименовать" });
+        if (!value || value === clip.name) return;
+        if (await api.rename_clip(clip.path, value)) loadClips();
+        else flash("Не удалось переименовать: такое имя уже есть или в нём недопустимые знаки", true);
+      } },
+      { label: "Удалить…", cls: "is-danger", run: async () => {
+        const ok = await ask({ title: "Удалить клип?", text: "«" + prettyName(clipName(clip)) + "» отправится в корзину.", okLabel: "Удалить" });
+        if (ok && (await api.delete_clip(clip.path))) loadClips();
+      } },
+    ];
     const actions = document.createElement("div");
     actions.className = "card-actions";
     const action = (label, fn, cls) => {
@@ -562,28 +585,25 @@ function renderClips() {
       b.textContent = label;
       b.onclick = fn;
       actions.appendChild(b);
+      return b;
     };
-    action("Скопировать", async () => {
-      flash((await api.copy_clip(clip.path)) ? "Скопировано — вставьте через Ctrl+V" : "Не удалось скопировать", false);
-    });
+    action("Скопировать", copy);
     action("В Discord", (e) => sendWhole([clip.path], e.currentTarget), "link-discord");
-    action("Показать в папке", () => api.reveal_clip(clip.path));
-    action("Теги", async () => {
-      const value = await ask({ title: "Теги клипа", text: "Через запятую, например: эйс, смешное, босс", input: (clip.tags || []).join(", "), okLabel: "Сохранить" });
-      if (value == null) return;
-      await api.set_tags(clip.path, value.split(",").map((t) => t.trim()).filter(Boolean));
-      loadClips();
+    const dots = action("⋯", async () => {
+      if (menuAnchor === dots) { closeMenu(null); return; }   // второе нажатие закрывает
+      const item = await showMenu(cardTitle(clip), more, dots, "is-card");
+      if (item) item.run();
+    }, "link-more");
+    dots.title = "Папка, теги, переименовать, удалить (или правая кнопка мыши по клипу)";
+    dots.setAttribute("aria-label", "Ещё действия с клипом");
+    dots.setAttribute("aria-haspopup", "menu");
+    card.addEventListener("contextmenu", async (e) => {
+      e.preventDefault();
+      const spot = { getBoundingClientRect: () => ({ left: e.clientX, top: e.clientY, bottom: e.clientY }) };
+      const item = await showMenu(cardTitle(clip), [{ label: "Скопировать", run: copy },
+        { label: "В Discord", run: () => sendWhole([clip.path], spot) }, ...more], spot, "is-card");
+      if (item) item.run();
     });
-    action("Переименовать", async () => {
-      const value = await ask({ title: "Переименовать клип", input: clip.name, okLabel: "Переименовать" });
-      if (!value || value === clip.name) return;
-      if (await api.rename_clip(clip.path, value)) loadClips();
-      else flash("Не удалось переименовать: такое имя уже есть или в нём недопустимые знаки", true);
-    });
-    action("Удалить", async () => {
-      const ok = await ask({ title: "Удалить клип?", text: "«" + prettyName(clipName(clip)) + "» отправится в корзину.", okLabel: "Удалить" });
-      if (ok && (await api.delete_clip(clip.path))) loadClips();
-    }, "link-danger");
 
     card.append(thumb, pick, star, name, meta, tagBox, actions);
     grid.appendChild(card);
@@ -1917,49 +1937,55 @@ function lastChannel(chans) {
   return chans.find((c) => c.url === settings.discord_channel) || chans[0];
 }
 
-// выбор канала: один канал — сразу он, несколько — меню у кнопки
-let chanMenuDone = null;
-function closeChanMenu(value) {
+// меню у кнопки или у курсора: каналы Discord, действия с клипом. Ответ — выбранный пункт или null
+let menuDone = null, menuAnchor = null;
+function closeMenu(item) {
   $("chanMenu").hidden = true;
-  const done = chanMenuDone;
-  chanMenuDone = null;
-  if (done) done(value);
+  const done = menuDone;
+  menuDone = menuAnchor = null;
+  if (done) done(item);
 }
-function chooseChannel(anchor) {
-  const chans = channelsList();
-  if (!chans.length) {
-    flash("Сначала добавьте канал: Настройки → Discord", true);
-    return Promise.resolve(null);
-  }
-  if (chans.length === 1) return Promise.resolve(chans[0]);
-  closeChanMenu(null);
+function showMenu(title, items, anchor, cls) {
+  closeMenu(null);
   const menu = $("chanMenu");
+  menu.className = "chan-menu" + (cls ? " " + cls : "");
   menu.innerHTML = "";
   const head = document.createElement("div");
   head.className = "chan-menu-head";
-  head.textContent = "В какой канал?";
+  head.textContent = title;
   menu.appendChild(head);
-  const last = lastChannel(chans);
-  chans.forEach((ch) => {
+  items.forEach((item) => {
     const b = document.createElement("button");
-    b.className = "chan-item" + (ch === last ? " is-last" : "");
+    b.className = "chan-item" + (item.cls ? " " + item.cls : "");
     b.setAttribute("role", "menuitem");
-    b.textContent = "# " + ch.name;
-    b.onclick = (e) => { e.stopPropagation(); closeChanMenu(ch); };
+    b.textContent = item.label;
+    b.onclick = (e) => { e.stopPropagation(); closeMenu(item); };
     menu.appendChild(b);
   });
   menu.hidden = false;
+  menuAnchor = anchor;
   const r = anchor.getBoundingClientRect();
   const w = menu.offsetWidth, h = menu.offsetHeight;
   menu.style.left = Math.max(8, Math.min(window.innerWidth - w - 8, r.left)) + "px";
   menu.style.top = (r.bottom + h + 8 < window.innerHeight ? r.bottom + 4 : Math.max(8, r.top - h - 4)) + "px";
-  (menu.querySelector(".is-last") || menu.querySelector(".chan-item")).focus();
-  return new Promise((resolve) => { chanMenuDone = resolve; });
+  (menu.querySelector(".is-last") || menu.querySelector(".chan-item")).focus({ preventScroll: true });
+  return new Promise((resolve) => { menuDone = resolve; });
 }
-document.addEventListener("mousedown", (e) => { if (!$("chanMenu").hidden && !$("chanMenu").contains(e.target)) closeChanMenu(null); }, true);
+document.addEventListener("mousedown", (e) => {
+  if ($("chanMenu").hidden || $("chanMenu").contains(e.target)) return;
+  if (menuAnchor instanceof Element && menuAnchor.classList.contains("link-more") && menuAnchor.contains(e.target) && e.button === 0) return;   // «⋯» закроет само
+  closeMenu(null);
+}, true);
+document.addEventListener("wheel", (e) => { if (!$("chanMenu").hidden && !$("chanMenu").contains(e.target)) closeMenu(null); }, { capture: true, passive: true });
 document.addEventListener("keydown", (e) => {
   if ($("chanMenu").hidden) return;
-  if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); closeChanMenu(null); return; }
+  if (e.key === "Escape" || e.key === "Tab") {
+    e.preventDefault(); e.stopImmediatePropagation();
+    const back = menuAnchor;
+    closeMenu(null);
+    if (back instanceof Element) back.focus({ preventScroll: true });
+    return;
+  }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     e.preventDefault();
     const items = [...$("chanMenu").querySelectorAll(".chan-item")];
@@ -1967,6 +1993,18 @@ document.addEventListener("keydown", (e) => {
     items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length].focus();
   }
 }, true);
+// выбор канала: один канал — сразу он, несколько — меню у кнопки
+async function chooseChannel(anchor) {
+  const chans = channelsList();
+  if (!chans.length) {
+    flash("Сначала добавьте канал: Настройки → Discord", true);
+    return null;
+  }
+  if (chans.length === 1) return chans[0];
+  const last = lastChannel(chans);
+  const item = await showMenu("В какой канал?", chans.map((ch) => ({ label: "# " + ch.name, cls: ch === last ? "is-last" : "", ch })), anchor);
+  return item && item.ch;
+}
 
 // клипы целиком — из галереи (одной кнопкой или выбранные пачкой)
 async function sendWhole(paths, anchor) {
@@ -2732,7 +2770,10 @@ function finishMove(result) {
 // ---------------------------------------------------------------- настройки
 
 // Разделы: открыт один, поэтому листать почти не нужно
+let setTab = "rec";
 function openSetTab(tab) {
+  setTab = tab;
+  if ($("setFind").value) { $("setFind").value = ""; findSettings(); return; }   // findSettings сам откроет раздел
   document.querySelectorAll("#setTabs .set-tab").forEach((b) => {
     const on = b.dataset.open === tab;
     b.classList.toggle("is-active", on);
@@ -2748,6 +2789,76 @@ function markSetTabs() {   // предупреждение в закрытом �
     b.title = warn ? warn.textContent : "";
   });
 }
+// Поиск: видны только подходящие строки всех разделов сразу, менять настройки можно прямо здесь
+const plain = (text) => String(text || "").toLowerCase().replace(/ё/g, "е");
+function findWords(query) {   // «клавиша» найдёт и «клавиши»: окончание длинных русских слов не важно
+  return plain(query).split(/[^a-zа-я0-9.+]+/).filter(Boolean).map((w) => (w.length > 4 ? w.replace(/[аеиоуыэюяйь]{1,2}$/, "") : w));
+}
+let findOpened = [];   // «Дополнительно», раскрытые поиском, — потом закрыть обратно
+function findSettings() {
+  const view = $("view-settings"), words = findWords($("setFind").value), on = words.length > 0;
+  view.classList.toggle("is-finding", on);
+  view.querySelectorAll(".is-miss").forEach((el) => el.classList.remove("is-miss"));
+  if (window.CSS && CSS.highlights) CSS.highlights.delete("find");
+  if (!on) {
+    findOpened.forEach((d) => { d.open = false; });
+    findOpened = [];
+    $("setNone").hidden = true;
+    openSetTab(setTab);
+    return;
+  }
+  const hit = (text) => words.every((w) => plain(text).includes(w));
+  let total = 0;
+  view.querySelectorAll(".panel").forEach((panel) => {
+    const title = panel.querySelector("h2").textContent + " " + (panel.dataset.find || "");
+    const whole = hit(title);   // «горячие клавиши» — раздел целиком
+    let count = 0, named = false;   // named — слово в самом названии настройки, а не в пояснении
+    panel.querySelectorAll(".row, .presets, .audio-list").forEach((el) => {
+      const ok = whole || hit(title + " " + el.textContent + " " + (el.dataset.find || "")) && words.some((w) => plain(el.textContent + " " + (el.dataset.find || "")).includes(w));
+      el.classList.toggle("is-miss", !ok);
+      if (!ok || el.closest("[hidden]")) return;
+      count++;
+      const name = el.matches(".row") && el.querySelector("span");
+      if (name && name.firstChild && hit(name.firstChild.textContent + " " + (el.dataset.find || ""))) named = true;
+    });
+    panel.querySelectorAll(".panel-note").forEach((el) => el.classList.toggle("is-miss", !whole));
+    panel.querySelectorAll("details").forEach((d) => {
+      const any = [...d.querySelectorAll(".row")].some((r) => !r.classList.contains("is-miss") && !r.hidden);
+      d.classList.toggle("is-miss", !any);
+      if (any && !d.open) { d.open = true; findOpened.push(d); }
+    });
+    panel.classList.toggle("is-open", count > 0);
+    panel.style.order = whole ? 1 : named ? 2 : 3;   // самое подходящее — сверху
+    total += count;
+  });
+  document.querySelectorAll("#setTabs .set-tab").forEach((b) => { b.classList.remove("is-active"); b.removeAttribute("aria-current"); });
+  $("setNone").hidden = total > 0;
+  if (window.CSS && CSS.highlights) {   // найденные слова — подсветкой, разметка не меняется
+    const ranges = [];
+    view.querySelectorAll(".panel.is-open").forEach((panel) => {
+      const walk = document.createTreeWalker(panel, NodeFilter.SHOW_TEXT);
+      while (walk.nextNode()) {
+        const node = walk.currentNode, text = plain(node.data);
+        if (node.parentElement.closest(".is-miss, select, h2, summary")) continue;
+        words.forEach((w) => {
+          for (let i = text.indexOf(w); i >= 0; i = text.indexOf(w, i + w.length)) {
+            const r = document.createRange();
+            r.setStart(node, i); r.setEnd(node, i + w.length);
+            ranges.push(r);
+          }
+        });
+      }
+    });
+    CSS.highlights.set("find", new Highlight(...ranges));
+  }
+}
+$("setFind").addEventListener("input", () => { findSettings(); $("view-settings").scrollTop = 0; });
+$("setFind").addEventListener("keydown", (e) => { if (e.key === "Escape") { $("setFind").value = ""; findSettings(); } });
+document.addEventListener("keydown", (e) => {
+  if (e.ctrlKey && e.code === "KeyF" && !rebinding && $("view-settings").classList.contains("is-active") && $("editor").hidden) {
+    e.preventDefault(); $("setFind").focus(); $("setFind").select();
+  }
+});
 document.querySelectorAll("#setTabs .set-tab").forEach((b) => { b.onclick = () => openSetTab(b.dataset.open); });
 openSetTab("rec");
 
@@ -2798,6 +2909,7 @@ function applySettings(s) {
   renderApps();
   renderPresets();
   markSetTabs();
+  if ($("setFind").value) findSettings();   // строки перерисованы — отобрать заново
 }
 async function saveSetting(key, value) {
   applySettings(await api.set_settings({ [key]: value }));
