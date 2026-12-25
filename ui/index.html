@@ -117,13 +117,26 @@
 
     <section class="view" id="view-settings">
       <header class="view-head"><h1>Настройки</h1></header>
+      <nav class="set-tabs" id="setTabs" aria-label="Разделы настроек">
+        <button class="set-tab" data-open="rec">Запись</button>
+        <button class="set-tab" data-open="video">Видео</button>
+        <button class="set-tab" data-open="audio">Звук</button>
+        <button class="set-tab" data-open="keys">Клавиши</button>
+        <button class="set-tab" data-open="sounds">Сигналы</button>
+        <button class="set-tab" data-open="discord">Discord</button>
+        <button class="set-tab" data-open="links">Ссылки</button>
+        <button class="set-tab" data-open="files">Файлы</button>
+        <button class="set-tab" data-open="app">Программа</button>
+      </nav>
 
-      <div class="panel">
+      <div class="panel" data-tab="rec">
         <h2>Наборы настроек</h2>
         <p class="panel-note">Набор одним нажатием выставляет разрешение, кадры, качество и длину клипа. Дальше любую настройку можно поменять вручную и сохранить как свой набор.</p>
         <div class="presets" id="presets"></div>
         <div class="row"><span id="presetClipText"></span>
           <button class="mini" id="btnSavePreset">Сохранить текущие настройки как свой набор</button></div>
+        <details class="more">
+          <summary>На время записи<small>Другой набор и голос, пока идёт запись</small></summary>
         <label class="row"><span>Набор для записи
           <small>Включается сам, когда начинаете запись, и выключается, когда останавливаете. При переключении буфер повтора начинается заново, а запись стартует на пару секунд позже</small></span>
           <select data-key="preset_record" id="selPresetRecord"></select></label>
@@ -133,9 +146,10 @@
         <div class="row" id="rowSyvHidden" hidden><span>Спрятаны из меню поверх игры
           <small>Пресеты Steal Your Voice, убранные из меню Alt+Z правой кнопкой: <b id="syvHiddenText"></b></small></span>
           <button class="mini" id="btnSyvUnhide">Показать все</button></div>
+        </details>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="rec">
         <h2>Буфер повтора</h2>
         <label class="row"><span>Постоянно записывать последние секунды
           <small>Нужно, чтобы клип можно было сохранить уже после момента. Если выключить, клипы не сохраняются, а их горячие клавиши освобождаются. Переключается и в меню поверх игры</small></span>
@@ -154,7 +168,7 @@
           </select></label>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="video">
         <h2>Видео</h2>
         <label class="row"><span>Монитор</span><select data-key="monitor" data-type="int" id="selMonitor"></select></label>
         <label class="row"><span>Что записывать<small id="targetInfo"></small></span>
@@ -188,6 +202,8 @@
             <option value="20">Высокое — 20 Мбит/с</option><option value="35">Очень высокое — 35 Мбит/с</option>
             <option value="50">Для 120+ кадров — 50 Мбит/с</option><option value="80">Максимальное — 80 Мбит/с</option>
           </select></label>
+        <details class="more">
+          <summary>Дополнительно<small>Формат, цвет, кодировщик, способ захвата, курсор</small></summary>
         <label class="row"><span>Формат видео
           <small>HEVC даёт то же качество при файле примерно в полтора раза меньше — битрейт можно снизить. Но он открывается не везде: в чате Discord такой клип не проигрывается, поэтому кнопка «В Discord» отправляет его перекодированным. Если видеокарта HEVC не умеет, запись останется в H.264</small></span>
           <select data-key="codec"><option value="h264">H.264 — играет везде</option><option value="hevc">HEVC (H.265) — файлы меньше</option></select></label>
@@ -213,9 +229,10 @@
             <option value="ddal">ffmpeg: Desktop Duplication, старый режим</option><option value="gdi">ffmpeg: GDI</option>
           </select></label>
         <label class="row"><span>Курсор мыши в записи</span><input type="checkbox" data-key="cursor"></label>
+        </details>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="audio">
         <h2>Звук</h2>
         <label class="row"><span>Записывать звук компьютера</span><input type="checkbox" data-key="audio"></label>
         <label class="row"><span>Микрофон</span><select data-key="mic" id="selMic"><option value="">Не записывать</option></select></label>
@@ -226,6 +243,8 @@
         <div class="row"><span>Добавить программу в список
           <small>Здесь программы, которые звучат прямо сейчас. Громкость меняется только в записи: в наушниках всё звучит как раньше</small></span>
           <span class="row-buttons"><select id="selAddApp"><option value="">Выбрать…</option></select></span></div>
+        <details class="more">
+          <summary>Дополнительно<small>Отдельные дорожки, голос без эффекта, сдвиг звука</small></summary>
         <label class="row"><span>Отдельные звуковые дорожки
           <small>Кроме общего звука в файл пишутся отдельные дорожки: микрофон, игра, каждая отмеченная программа и «остальное». В редакторе видео любую можно заглушить. Обычные плееры играют первую дорожку — общую</small></span>
           <input type="checkbox" data-key="separate_tracks"></label>
@@ -235,9 +254,10 @@
         <label class="row"><span>Сдвиг звука, мс
           <small>Если звук отстаёт от картинки — поставьте минус, если спешит — плюс</small></span>
           <input type="number" data-key="audio_offset_ms" data-type="int" min="-2000" max="2000" step="20"></label>
+        </details>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="keys">
         <h2>Горячие клавиши</h2>
         <div class="row"><span>Сохранить клип<small class="warn" id="warnClip" hidden>Сочетание занято другой программой</small></span>
           <button class="hotkey" data-hotkey="hotkey_clip"></button></div>
@@ -266,15 +286,15 @@
           <button class="hotkey" data-hotkey="hotkey_marker"></button></div>
       </div>
 
-      <div class="panel">
-        <h2>Звуки</h2>
+      <div class="panel" data-tab="sounds">
+        <h2>Сигналы</h2>
         <label class="row"><span>Звуковые сигналы</span><input type="checkbox" data-key="sound"></label>
         <label class="row"><span>Громкость<small id="volText"></small></span>
           <input type="range" class="vol" data-key="sound_volume" data-type="int" min="0" max="200" step="5"></label>
         <div id="soundRows"></div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="discord">
         <h2>Discord</h2>
         <label class="row"><span>Показывать в Discord, что я клипаю
           <small>В профиле: «Играет в MidnightClips — 🎬 Клипаю Dying Light 2» со значком игры в углу, сколько клипов сохранено и сколько идёт игра; во время записи — «🔴 Записываю …». Нужен Discord на этом компьютере. В интернет уходит только запрос значка игры: список игр Discord и номер игры в Steam</small>
@@ -307,7 +327,7 @@
           </select></label>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="links">
         <h2>Ссылки на клипы</h2>
         <p class="panel-note">Клип загружается целиком, в исходном качестве, а в Discord уходит ссылка, по которой видео играет прямо в чате —
           ужимать до 10 МБ не нужно. Кнопка «Ссылка» в окне клипа кладёт ссылку в буфер обмена.</p>
@@ -340,7 +360,7 @@
           <button class="mini" id="btnCloudCheck">Проверить</button></div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="files">
         <h2>Файлы</h2>
         <div class="row"><span>Папка клипов<small id="clipsDir"></small><small id="clipsFree"></small>
           <small class="warn" id="clipsDirWarn" hidden></small></span>
@@ -370,7 +390,7 @@
           <div class="space-list" id="spaceList"></div></div>
       </div>
 
-      <div class="panel">
+      <div class="panel" data-tab="app">
         <h2>Программа</h2>
         <label class="row"><span>Запускать вместе с Windows</span><input type="checkbox" data-key="autostart"></label>
         <label class="row"><span>Уведомление в углу экрана</span><input type="checkbox" data-key="toast"></label>

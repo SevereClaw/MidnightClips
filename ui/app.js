@@ -167,13 +167,15 @@ function fmtDuration(sec) {
   return (m >= 60 ? Math.floor(m / 60) + ":" + String(m % 60).padStart(2, "0") : m) + ":" + String(s).padStart(2, "0");
 }
 function fmtSize(bytes) {
-  return bytes >= 1e9 ? (bytes / 1073741824).toFixed(1) + " ГБ" : Math.max(1, Math.round(bytes / 1048576)) + " МБ";
+  return bytes >= 1e9 ? (bytes / 1073741824).toFixed(1).replace(".", ",") + " ГБ" : Math.max(1, Math.round(bytes / 1048576)) + " МБ";
 }
 function fmtDate(ts) {
   const d = new Date(ts * 1000), now = new Date();
   const time = d.toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" });
   if (d.toDateString() === now.toDateString()) return "сегодня, " + time;
-  return d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" }) + ", " + time;
+  if (d.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) return "вчера, " + time;
+  const year = d.getFullYear() === now.getFullYear() ? "" : " " + d.getFullYear();   // год — только у прошлогодних
+  return d.toLocaleDateString("ru-RU", { day: "numeric", month: "long" }) + year + ", " + time;
 }
 function fmtBuffer(sec) {
   return sec >= 60 ? "последние " + sec / 60 + " мин" : "последние " + sec + " с";
@@ -275,6 +277,7 @@ function applyHotkeyStatus(h) {
   $("warnClipAfter").hidden = h.clip_after !== false;
   $("warnOverlay").hidden = h.overlay !== false;
   $("warnMarker").hidden = h.marker !== false;
+  markSetTabs();
 }
 setInterval(() => {
   if (recSince) $("recTimer").textContent = fmtDuration(Math.max(0, Date.now() / 1000 - recSince));
@@ -335,6 +338,16 @@ function niceName(name) {   // для показа: файл не переиме
   return text;
 }
 function clipName(clip) { return clip.title || niceName(clip.name); }   // «DyingLightGame_x64_rwdi …» → «Dying Light 2 …»
+// дата, которую программа сама дописывает к имени файла; после неё бывает « (2)» и « (вертикально)»
+const STAMP = /\s*(\d{4})-(\d\d)-(\d\d)[ _](\d\d)-(\d\d)-(\d\d)(?: \(\d+\))?(?=\s*(?:\(|$))/;
+function bareName(text) {   // «hl2 запись 2026-11-11 19-05-10 (обрезка)» → «hl2 — запись (обрезка)»
+  if (!STAMP.test(text)) return text;
+  return text.replace(/(\S)\s+запись(?=\s+\d{4}-)/i, "$1 — запись").replace(STAMP, "").trim() || "Клип";
+}
+function prettyName(text) {   // там, где имя — одной строкой: «P3R 2026-11-12 21-40-03» → «P3R, 12 ноября, 21:40»
+  const m = STAMP.exec(text || "");
+  return m ? bareName(text) + ", " + fmtDate(new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) / 1000) : text;
+}
 function folderGame(clip) { return clip.game ? clip.game_title || niceGame(clip.game) : ""; }
 // К чему относится клип в фильтрах галереи и в «Месте по играм»: игра (по папке), а у записей рабочего стола
 // и браузера — что смотрели («ДжоДжо» вместо «firefox») или своя подпись.
@@ -470,7 +483,7 @@ function renderClips() {
   const shown = clips.filter((c) => (!gameFilter || topicOf(c) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
     && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
-      || (c.show || "").toLowerCase().includes(query) || (c.label || "").toLowerCase().includes(query)
+      || fmtDate(c.mtime).includes(query) || (c.show || "").toLowerCase().includes(query) || (c.label || "").toLowerCase().includes(query)
       || shownGame(c).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
   $("empty").hidden = clips.length > 0;
   shownClips = shown;
@@ -531,11 +544,15 @@ function renderClips() {
 
     const name = document.createElement("div");
     name.className = "card-name";
-    name.textContent = clipName(clip);
-    name.title = clip.name;
+    name.textContent = cardTitle(clip);
+    name.title = "Файл: " + clip.name;
     const meta = document.createElement("div");
     meta.className = "card-meta";
-    meta.textContent = fmtDate(clip.mtime) + ", " + fmtSize(clip.size);
+    const when = document.createElement("span");
+    when.className = "card-when"; when.textContent = fmtDate(clip.mtime);
+    const size = document.createElement("span");
+    size.textContent = fmtSize(clip.size);
+    meta.append(when, size);
 
     const actions = document.createElement("div");
     actions.className = "card-actions";
@@ -564,7 +581,7 @@ function renderClips() {
       else flash("Не удалось переименовать: такое имя уже есть или в нём недопустимые знаки", true);
     });
     action("Удалить", async () => {
-      const ok = await ask({ title: "Удалить клип?", text: clip.name + " отправится в корзину.", okLabel: "Удалить" });
+      const ok = await ask({ title: "Удалить клип?", text: "«" + prettyName(clipName(clip)) + "» отправится в корзину.", okLabel: "Удалить" });
       if (ok && (await api.delete_clip(clip.path))) loadClips();
     }, "link-danger");
 
@@ -1264,7 +1281,7 @@ function renderFriends() {
   const note = $("edFriendNote");
   note.hidden = edDiscord >= 0 && !overlap;
   note.textContent = edDiscord < 0
-    ? "Выключать друзей можно, когда у клипа есть отдельная дорожка Discord: Настройки → Звук → «Отдельные дорожки» и Discord в списке программ (для новых клипов)"
+    ? "Выключать друзей можно, когда у клипа есть отдельная дорожка Discord: Настройки → Звук → Дополнительно → «Отдельные дорожки» и Discord в списке программ (для новых клипов)"
     : "Discord отдаёт звук всех друзей одним потоком: где двое говорили одновременно, этот кусок звучит с громкостью тише из двух";
 }
 // Номера оставленных дорожек; null — все на месте (звук как есть).
@@ -1418,15 +1435,20 @@ function stepClip(direction) {
   const clip = direction < 0 ? prev : next;
   if (clip) openEditor(clip);
 }
-// имя, которое программа дала сама («gmod_win64 2026-12-17 08-11-46»): в заголовке вместо него — игра
-const AUTO_NAME = /\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d(?: \(\d+\))?$/;
+// имя, которое программа дала сама («gmod_win64 2026-12-17 08-11-46»): вместо него — игра, а дата видна рядом
 function editorTitle(clip) {
-  const game = shownGame(clip);
-  if (!AUTO_NAME.test(clip.name)) return clipName(clip);
+  const stamp = STAMP.exec(clip.name);
+  if (!stamp) return clipName(clip);
   // имя без даты: «gmod_win64 2026-12-17 08-11-46» → «Garry's Mod»; у «Клип …» и «Запись …» — само слово;
-  // смотрели видео — его название («firefox …» → «ДжоДжо»)
-  const stem = clipName(clip).replace(AUTO_NAME, "").replace(/\s*запись$/i, "").trim();
-  return clip.label || game || clip.show || stem || (clip.recording ? "Запись" : "Клип");
+  // смотрели видео — его название («firefox …» → «ДжоДжо»); « (вертикально)» и « (обрезка)» остаются
+  const tail = clip.name.slice(stamp.index + stamp[0].length);
+  const full = clipName(clip), at = STAMP.exec(full);
+  const stem = (at ? full.slice(0, at.index) : full).replace(/\s*запись$/i, "").trim();
+  return (clip.label || shownGame(clip) || clip.show || stem || (clip.recording ? "Запись" : "Клип")) + tail;
+}
+function cardTitle(clip) {   // в галерее у записи так и написано: «hl2 — запись»
+  const title = editorTitle(clip);
+  return clip.recording && STAMP.test(clip.name) && !/^Запись/.test(title) ? title + " — запись" : title;
 }
 
 // ---------------------------------------------------------------- звуковая волна на шкале
@@ -2004,7 +2026,7 @@ function renderSends() {
     const top = document.createElement("div");
     top.className = "send-top";
     const name = document.createElement("b");
-    name.textContent = name.title = it.name || "Клип";
+    name.textContent = name.title = prettyName(niceName(it.name)) || "Клип";
     const ch = document.createElement("span");
     ch.className = "send-ch";
     ch.textContent = it.channel ? (it.channel === "ссылка" ? "🔗 " : "# ") + it.channel : "";
@@ -2286,9 +2308,9 @@ function mvRender() {
       el.style.backgroundSize = dur * mvPps + "px 100%";
       el.style.backgroundPosition = (-p.a * mvPps) + "px 0";
     }
-    el.title = p.name + " · " + fmtTime(p.a) + " – " + fmtTime(p.a + len) + "\nТащите — поменять порядок, края — подрезать";
+    el.title = prettyName(niceName(p.name)) + " · " + fmtTime(p.a) + " – " + fmtTime(p.a + len) + "\nТащите — поменять порядок, края — подрезать";
     el.innerHTML = '<div class="mv-h l" data-side="l"></div><div class="mv-h r" data-side="r"></div>';
-    const name = document.createElement("b"); name.textContent = (i + 1) + ". " + p.name;
+    const name = document.createElement("b"); name.textContent = (i + 1) + ". " + prettyName(niceName(p.name));
     const time = document.createElement("em"); time.textContent = fmtTime(len);
     const x = document.createElement("button"); x.className = "mv-x"; x.textContent = "×"; x.title = "Убрать с дорожки";
     x.addEventListener("pointerdown", (e) => e.stopPropagation());
@@ -2585,13 +2607,13 @@ function mvRenderBin() {
     const card = document.createElement("div");
     card.className = "mv-card";
     card.draggable = true;
-    card.title = clip.name + " — перетащите на дорожку";
+    card.title = prettyName(clipName(clip)) + " — перетащите на дорожку";
     const thumb = document.createElement("div");
     thumb.className = "mv-thumb";
     if (clip.duration != null) thumb.innerHTML = "<em>" + fmtDuration(clip.duration) + "</em>";
     api.get_thumb(clip.path).then((res) => { if (res && res.image) thumb.style.backgroundImage = 'url("' + res.image + '")'; });
     const name = document.createElement("div");
-    name.className = "mv-name"; name.textContent = clip.name;
+    name.className = "mv-name"; name.textContent = prettyName(clipName(clip));
     const plus = document.createElement("button");
     plus.className = "mv-plus"; plus.textContent = "+"; plus.title = "В конец дорожки";
     plus.onclick = () => mvAdd([{ path: clip.path, name: clip.name, b: clip.duration || null }], null);
@@ -2709,6 +2731,26 @@ function finishMove(result) {
 
 // ---------------------------------------------------------------- настройки
 
+// Разделы: открыт один, поэтому листать почти не нужно
+function openSetTab(tab) {
+  document.querySelectorAll("#setTabs .set-tab").forEach((b) => {
+    const on = b.dataset.open === tab;
+    b.classList.toggle("is-active", on);
+    if (on) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+  });
+  document.querySelectorAll("#view-settings .panel").forEach((p) => p.classList.toggle("is-open", p.dataset.tab === tab));
+  $("view-settings").scrollTop = 0;
+}
+function markSetTabs() {   // предупреждение в закрытом разделе видно по значку на вкладке
+  document.querySelectorAll("#setTabs .set-tab").forEach((b) => {
+    const warn = document.querySelector('#view-settings .panel[data-tab="' + b.dataset.open + '"] small.warn:not([hidden])');
+    b.classList.toggle("has-warn", !!warn);
+    b.title = warn ? warn.textContent : "";
+  });
+}
+document.querySelectorAll("#setTabs .set-tab").forEach((b) => { b.onclick = () => openSetTab(b.dataset.open); });
+openSetTab("rec");
+
 function applySettings(s) {
   settings = s;
   document.querySelectorAll("[data-key]").forEach((el) => {
@@ -2755,6 +2797,7 @@ function applySettings(s) {
   if (s.audio_mode === "apps" && !heardAsked) { heardAsked = true; refreshHeardApps(); }
   renderApps();
   renderPresets();
+  markSetTabs();
 }
 async function saveSetting(key, value) {
   applySettings(await api.set_settings({ [key]: value }));
@@ -2800,7 +2843,7 @@ async function linkReady() {
   const ok = await ask({ title: "Ссылка на клип",
     text: "Загружать клипы на catbox.moe? Бесплатно и без регистрации, клип до 200 МБ — в исходном качестве. "
       + "Ссылка работает всегда, но открыть её может любой, у кого она есть, а удалить файл нельзя. "
-      + "Поменять — Настройки → Ссылки на клипы.",
+      + "Поменять — Настройки → Ссылки.",
     okLabel: "Загружать на catbox" });
   if (!ok) return false;
   await saveSetting("cloud_service", "catbox");

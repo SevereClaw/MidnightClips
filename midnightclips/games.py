@@ -12,6 +12,7 @@ import json
 import os
 import re
 import threading
+import time
 
 # (что ищем в имени программы или клипа, как назвать)
 NAMES = [
@@ -147,7 +148,7 @@ def nice_game(name):
 
 
 # имя, которое программа даёт клипу сама: «<программа> [запись ]2026-12-17 08-11-46»
-_AUTO_NAME = re.compile(r"^(.*?)\s*((?:запись )?\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d(?: \(\d+\))?)$")
+_AUTO_NAME = re.compile(r"^(.*?)\s*((?:запись )?\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d(?: \([^()]*\))*)$")
 
 
 def nice_clip_name(name):
@@ -160,6 +161,29 @@ def nice_clip_name(name):
     for pattern, nice in NAMES:   # клип переименован вручную, но в нём осталось имя программы
         text = re.sub(r"\S*(?:%s)\S*" % pattern.pattern, lambda m: nice, text, flags=re.I)
     return text
+
+
+_STAMP = re.compile(r"\s*\d{4}-\d\d-\d\d[ _]\d\d-\d\d-\d\d(?: \(\d+\))?(?=\s*(?:\(|$))")
+
+
+def short_clip_name(name):
+    """Имя для показа без даты из имени файла — там, где время написано рядом
+    («hl2 запись 2026-12-17 08-11-46» → «hl2 — запись», «… (вертикально)» остаётся). Так же, как bareName в ui/app.js."""
+    text = nice_clip_name(name)
+    if not _STAMP.search(text):
+        return text
+    text = re.sub(r"(\S)\s+запись(?=\s+\d{4}-)", r"\1 — запись", text, flags=re.I)
+    return _STAMP.sub("", text).strip() or "Клип"
+
+
+MONTHS = ("января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря")
+
+
+def date_text(ts):
+    """«23 декабря, 21:24»; у прошлогодних — с годом."""
+    t = time.localtime(ts)
+    year = "" if t.tm_year == time.localtime().tm_year else " %d" % t.tm_year
+    return "%d %s%s, %02d:%02d" % (t.tm_mday, MONTHS[t.tm_mon - 1], year, t.tm_hour, t.tm_min)
 
 
 # ---------------------------------------------------------------- название игры по её папке
