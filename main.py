@@ -23,7 +23,7 @@ from midnightclips import tools as clip_tools
 from midnightclips import games
 from midnightclips import presence
 from midnightclips import gameart
-from midnightclips.games import nice_clip_name, nice_game
+from midnightclips.games import date_text, nice_game, short_clip_name
 from midnightclips.tools import ClipTools
 from midnightclips.updater import REPO, Updater
 
@@ -670,8 +670,8 @@ class App:
         clip = clips[idx]
         ago = max(0, int(time.time() - clip["mtime"]))
         when = "только что" if ago < 60 else "%d мин назад" % (ago // 60) if ago < 3600 else \
-            "%d ч назад" % (ago // 3600) if ago < 86400 else time.strftime("%d.%m.%Y, %H:%M", time.localtime(clip["mtime"]))
-        return {"url": self.media.url(path), "path": path, "name": nice_clip_name(clip["name"]), "when": when,
+            "%d ч назад" % (ago // 3600) if ago < 86400 else date_text(clip["mtime"])
+        return {"url": self.media.url(path), "path": path, "name": short_clip_name(clip["name"]), "when": when,
                 "size_mb": round(clip["size"] / 1048576), "favorite": bool(clip.get("favorite")),
                 "index": idx, "total": len(clips), "markers": clip.get("markers") or [],
                 "channels": [ch["name"] for ch in clip_tools.channels(self.cfg)],
@@ -931,7 +931,7 @@ class App:
             ago = max(0, int(time.time() - last["mtime"]))
             when = "только что" if ago < 60 else "%d мин назад" % (ago // 60) if ago < 3600 else \
                 "%d ч назад" % (ago // 3600) if ago < 86400 else "%d дн назад" % (ago // 86400)
-            last_text = "%s  ·  %s  ·  %.0f МБ" % (nice_clip_name(last["name"])[:48], when, last["size"] / 1048576)
+            last_text = "%s  ·  %s  ·  %.0f МБ" % (short_clip_name(last["name"])[:48], when, last["size"] / 1048576)
         hint = "Цифры 1–9, стрелки с Enter или мышь — выбрать.   %s или Esc — закрыть" % (cfg["hotkey_overlay"] or "Esc")
         rows = []
         sounds = self.overlay_sounds()
@@ -1023,7 +1023,7 @@ class App:
             jpg = self.library.thumb_file(clip["path"])
             if not jpg:
                 missing.append(clip["path"])
-            tiles.append({"id": "gal:" + clip["path"], "title": nice_clip_name(clip["name"])[:60], "image": jpg or "",
+            tiles.append({"id": "gal:" + clip["path"], "title": short_clip_name(clip["name"])[:60], "image": jpg or "",
                           "sub": "  ·  ".join(x for x in (when, length, "%.0f МБ" % (clip["size"] / 1048576)) if x),
                           "active": clip["path"] == self.overlay_sel, "key": "★" if clip.get("favorite") else ""})
         if missing and not getattr(self, "_thumbs_busy", False):   # превью делаются в фоне, меню не ждёт
@@ -1047,7 +1047,7 @@ class App:
                 items.append({"id": "gact:send:%d" % i, "name": "В Discord → " + ch["name"][:24]})
             items.append({"id": "gact:fav", "name": "★ Убрать из избранного" if sel.get("favorite") else "★ В избранное"})
             items.append({"id": "gact:open", "name": "Открыть в программе"})
-            rows.append({"label": "ВЫБРАН: " + nice_clip_name(sel["name"])[:28].upper(), "items": items})
+            rows.append({"label": "ВЫБРАН: " + short_clip_name(sel["name"])[:28].upper(), "items": items})
         rows.append({"label": "СТРАНИЦА %d ИЗ %d" % (self.overlay_gpage + 1, pages),
                      "items": [{"id": "gal:prev", "name": "◀  Новее"}, {"id": "gal:next", "name": "Старее  ▶"},
                                {"id": "page:main", "name": "← Назад   Esc"}]})
@@ -1078,7 +1078,7 @@ class App:
         path = getattr(self, "overlay_sel", None)
         if not path or not os.path.isfile(path):
             return False
-        name = nice_clip_name(os.path.splitext(os.path.basename(path))[0])
+        name = short_clip_name(os.path.splitext(os.path.basename(path))[0])
         if what == "copy":
             if winutil.copy_file_to_clipboard(path):
                 self.toast.show("Клип скопирован", "Вставьте в Discord: Ctrl+V")

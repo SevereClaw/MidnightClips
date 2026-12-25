@@ -876,7 +876,7 @@ class ClipTools:
             else:
                 url = (url or "").strip()
                 if action == "link" and not cloud.target(self.cfg):
-                    raise Fail("Сначала выберите, куда загружать: Настройки → Ссылки на клипы.")
+                    raise Fail("Сначала выберите, куда загружать: Настройки → Ссылки.")
                 if action == "send" and not WEBHOOK_RE.match(url):
                     raise Fail("Сначала добавьте канал: Настройки → Discord." if not url
                                else "Ссылка вебхука канала «%s» не похожа на настоящую — проверьте её в настройках." % channel)
@@ -1176,7 +1176,7 @@ class ClipTools:
                 self._ffmpeg(common + sound + ["-maxrate", "%dk" % int(video * 1.3), "-bufsize", "%dk" % (video * 2)] + tail,
                              duration, 0, 100, label)
             if not os.path.isfile(out) or os.path.getsize(out) == 0:
-                raise Fail("Сжатие не получилось — подробности в Настройки → Журнал.")
+                raise Fail("Сжатие не получилось — подробности в Настройки → Программа → Журнал.")
             size = os.path.getsize(out)
             if size <= limit_bytes:
                 break

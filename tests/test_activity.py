@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from midnightclips import games  # noqa: E402
@@ -22,6 +23,12 @@ def check_game_names(tmp):
     assert games.nice_clip_name("gmod_win64 запись 2026-12-17 08-11-46 (2)") == "Garry's Mod запись 2026-12-17 08-11-46 (2)"
     assert games.nice_clip_name("Клип 2026-12-01 10-00-00") == "Клип 2026-12-01 10-00-00"
     assert games.nice_clip_name("Тройное убийство") == "Тройное убийство"
+    # дата из имени файла не показывается там, где время написано рядом
+    for name, short in [("gmod_win64 2026-12-23 21-23-27", "Garry's Mod"), ("gmod_win64 запись 2026-12-17 08-11-46 (2)", "Garry's Mod — запись"),
+                        ("gmod_win64 2026-12-23 21-23-27 (вертикально)", "Garry's Mod (вертикально)"), ("Клип 2026-12-01 10-00-00", "Клип"),
+                        ("Запись 2026-12-01 10-00-00", "Запись"), ("Тройное убийство", "Тройное убийство"), ("Финал 2026", "Финал 2026")]:
+        assert games.short_clip_name(name) == short, (name, games.short_clip_name(name))
+    assert games.date_text(time.mktime((2020, 12, 23, 21, 4, 0, 0, 0, -1))) == "23 декабря 2020, 21:04"
 
     # Steam: название — из appmanifest библиотеки, где стоит игра
     lib = os.path.join(tmp, "SteamLibrary", "steamapps")
