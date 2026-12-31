@@ -9,11 +9,11 @@ import sys
 import threading
 import time
 
+from . import marks as marks_file
 from .games import nice_clip_name, nice_game
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
-MARKS_FILE = ".midnightclips.json"   # избранное и теги, лежит в папке клипов
 # что ещё хранится о клипе: отметки, фразы друзей, игра на экране («game») или рабочий стол («desk»),
 # что смотрели в браузере или плеере («show»), кто был в Discord, своя подпись на превью («label»)
 EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "show", "people", "label")
@@ -34,30 +34,28 @@ class Library:
             self._meta = {}
         self._marks = {}
         self._marks_dir = None
+        self._marks_state = marks_file.OK
+        self.on_marks_trouble = None   # on_marks_trouble(marks.RESTORED / LOST / LOCKED) — предупредить пользователя
 
     # ------------------------------------------------- избранное и теги
 
     def _load_marks(self):
-        """Пометки хранятся рядом с клипами: {относительный путь: {"fav": bool, "tags": [...]}}."""
+        """Пометки хранятся рядом с клипами: {относительный путь: {"fav": bool, "tags": [...]}}.
+        Если файл сейчас не читается, _marks_dir остаётся None: пометки неизвестны, и писать поверх нельзя."""
         root = self.cfg.clips_dir()
         if self._marks_dir != root:
-            self._marks_dir = root
-            try:
-                with open(os.path.join(root, MARKS_FILE), "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                self._marks = data if isinstance(data, dict) else {}
-            except (OSError, ValueError):
-                self._marks = {}
+            self._marks, state = marks_file.read(root)
+            self._marks_dir = None if state == marks_file.LOCKED else root
+            if state == marks_file.LOST:   # что было в избранном, неизвестно — автоочистка могла бы его удалить
+                self.cfg.update({"cleanup_days": 0, "cleanup_gb": 0})
+            if state != self._marks_state:
+                self._marks_state = state
+                if state != marks_file.OK and self.on_marks_trouble:
+                    threading.Thread(target=self.on_marks_trouble, args=(state,), daemon=True).start()
         return self._marks
 
     def _save_marks(self):
-        path = os.path.join(self._marks_dir, MARKS_FILE)
-        try:
-            with open(path + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(self._marks, f, ensure_ascii=False, indent=1)
-            os.replace(path + ".tmp", path)
-        except OSError:
-            pass
+        return self._marks_dir is not None and marks_file.write(self._marks_dir, self._marks)
 
     def _rel(self, path):
         return os.path.relpath(os.path.realpath(path), os.path.realpath(self.cfg.clips_dir())).replace(os.sep, "/")
@@ -67,6 +65,8 @@ class Library:
             return False
         with self._lock:
             marks = self._load_marks()
+            if self._marks_dir is None:
+                return False
             entry = dict(marks.get(self._rel(path), {}))
             entry.update(values)
             if any(entry.get(k) for k in ("fav", "tags") + EXTRA_MARKS):
@@ -77,8 +77,7 @@ class Library:
                 marks[self._rel(path)] = clean
             else:
                 marks.pop(self._rel(path), None)
-            self._save_marks()
-        return True
+            return self._save_marks()
 
     def set_favorite(self, path, value):
         return self._set_mark(path, fav=bool(value))
@@ -195,6 +194,10 @@ class Library:
 
     def cleanup(self, delete):
         """Выполнить автоочистку по настройкам. delete(path) -> bool. Возвращает (сколько, байт)."""
+        with self._lock:
+            self._load_marks()
+            if self._marks_dir is None:   # избранное сейчас не прочитать — не рискуем
+                return 0, 0
         days, gigabytes = int(self.cfg["cleanup_days"]), int(self.cfg["cleanup_gb"])
         if days <= 0 and gigabytes <= 0:
             return 0, 0

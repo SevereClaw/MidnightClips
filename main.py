@@ -16,7 +16,7 @@ from midnightclips.media import MediaServer
 from midnightclips.presets import KEYS as PRESET_KEYS, VIDEO_KEYS, Presets
 from midnightclips.sounds import EVENTS as SOUND_EVENTS, SoundBank
 from midnightclips.toast import Toast
-from midnightclips import activity, storage
+from midnightclips import activity, marks, storage
 from midnightclips import syv
 from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
@@ -86,6 +86,7 @@ class App:
         self.toast = Toast()
         self.toast.on_log = lambda text: self.recorder._log(text) if getattr(self, "recorder", None) else None
         self.library = Library(self.cfg, self.ffmpeg, cache_dir())
+        self.library.on_marks_trouble = self.on_marks_trouble
         self.sounds = SoundBank(self.cfg, self.ffmpeg, os.path.join(self.res, "assets"), cache_dir())
         # видео не из папки клипов, которые пользователь сам перетащил или выбрал для монтажа
         self.external = set()
@@ -209,6 +210,7 @@ class App:
             threading.Thread(target=self.recorder.finish_unsaved, daemon=True, name="unsaved").start()
         threading.Thread(target=self.update_loop, daemon=True, name="updater").start()
         threading.Thread(target=self.cleanup_loop, daemon=True, name="cleanup").start()
+        threading.Thread(target=self.space_loop, daemon=True, name="space").start()
         threading.Thread(target=self.syv_mic_loop, daemon=True, name="syv-mic").start()
         threading.Thread(target=self.activity_loop, daemon=True, name="activity").start()
         self.presence.start()
@@ -367,6 +369,61 @@ class App:
             return
         if count:
             self.push("cleaned", {"count": count, "bytes": freed})
+
+    def on_marks_trouble(self, state):
+        """Файл с избранным и тегами не прочитался — сказать, что с ним стало."""
+        if state == marks.RESTORED:
+            title, text = "Избранное восстановлено", "Файл пометок был повреждён — избранное, теги и подписи взяты из запасной копии."
+        elif state == marks.LOST:
+            title = "Избранное не прочиталось"
+            text = ("Файл пометок повреждён, запасной копии нет. Автоочистка выключена, чтобы не удалить избранное: "
+                    "отметьте его заново и включите её в настройках «Файлы».")
+            self.push("settings", {})
+        else:
+            title = "Избранное сейчас недоступно"
+            text = "Файл пометок занят или диск не отвечает. Новые пометки пока не сохраняются, автоочистка ждёт."
+        if self.cfg["toast"]:
+            self.toast.show(title, text)
+        self.push("warning", {"text": title + ". " + text})
+
+    def space_loop(self):
+        """Следить за местом: предупредить заранее, а запись остановить, пока её ещё есть куда сохранить."""
+        warned = None   # о чём уже сказали: "idle" или время начала записи
+        while not self.quitting:
+            time.sleep(5)
+            try:
+                warned = self.watch_space(warned)
+            except Exception:
+                pass
+
+    def watch_space(self, warned):
+        started = self.recorder.recording_since
+        space = self.recorder.check_space()
+        if space["level"] == "busy":
+            return warned
+        if space["recording"] and space["level"] == "stop":
+            self.recorder.stop_recording()
+            self.warn_space("Запись остановлена: мало места",
+                            "На диске %s кончается место. Сохраняю то, что записано." % space["disk"])
+            return "idle"
+        if space["level"] == "ok":   # снова предупреждать — только когда места стало заметно больше
+            return None if space["left"] is None or space["left"] > 6 * 1024 ** 3 else warned
+        about = started if space["recording"] else "idle"
+        if warned == about:
+            return warned
+        if space["recording"]:
+            self.warn_space("Мало места на диске %s" % space["disk"],
+                            "Когда оно закончится, запись остановится и сохранится сама.")
+        else:
+            self.warn_space("Мало места на диске %s" % space["disk"],
+                            "Осталось %.1f ГБ — новые клипы скоро некуда будет сохранять." % max(0, space["left"] / 1024 ** 3))
+        return about
+
+    def warn_space(self, title, text):
+        self.sound("error")
+        if self.cfg["toast"]:
+            self.toast.show(title, text)
+        self.push("warning", {"text": title + ". " + text})
 
     def update_loop(self):
         """При запуске — проверить и сразу обновиться; дальше проверять каждый час. Новая версия, вышедшая

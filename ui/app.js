@@ -148,6 +148,7 @@ let clips = [];
 let gameFilter = "";
 let favOnly = false;
 let tagFilter = "";
+let friendFilter = "";
 let shownClips = [];
 const picked = new Set();   // пути выбранных клипов
 let recSince = null;
@@ -452,6 +453,13 @@ const thumbObserver = new IntersectionObserver((entries) => {
   });
 }, { rootMargin: "200px" });
 
+// С кем записан клип: кто сидел в голосовом канале и чьи фразы попали в клип («Друг» — имя не узнали).
+function friendsOf(clip) {
+  return [...new Set([...(clip.people || []), ...(clip.voices || []).map((v) => v.name)])].filter((n) => n && n !== "Друг");
+}
+
+const FRIEND_CHIPS = 8;   // кнопками — самые частые; остальных находит поиск
+
 function renderChips() {
   const games = [...new Set(clips.map(topicOf).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
   const tags = [...new Set(clips.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "ru"));
@@ -461,8 +469,13 @@ function renderChips() {
   if (games.length < 2) gameFilter = "";
   if (gameFilter && !games.includes(gameFilter)) gameFilter = "";
   if (tagFilter && !tags.includes(tagFilter)) tagFilter = "";
+  const met = new Map();
+  clips.forEach((c) => friendsOf(c).forEach((n) => met.set(n, (met.get(n) || 0) + 1)));
+  if (friendFilter && !met.has(friendFilter)) friendFilter = "";
+  const friends = [...met.keys()].sort((a, b) => met.get(b) - met.get(a) || a.localeCompare(b, "ru")).slice(0, FRIEND_CHIPS);
+  if (friendFilter && !friends.includes(friendFilter)) friends.push(friendFilter);
   if (!hasFav) favOnly = false;
-  if (games.length < 2 && !tags.length && !hasFav) return;
+  if (games.length < 2 && !tags.length && !hasFav && !friends.length) return;
   const chip = (label, active, cls, fn) => {
     const b = document.createElement("button");
     b.className = "chip" + (cls ? " " + cls : "") + (active ? " is-active" : "");
@@ -470,9 +483,10 @@ function renderChips() {
     b.onclick = () => { fn(); renderChips(); renderClips(); };
     box.appendChild(b);
   };
-  chip("Все", !gameFilter && !favOnly && !tagFilter, "", () => { gameFilter = ""; favOnly = false; tagFilter = ""; });
+  chip("Все", !gameFilter && !favOnly && !tagFilter && !friendFilter, "", () => { gameFilter = ""; favOnly = false; tagFilter = ""; friendFilter = ""; });
   if (hasFav) chip("★ Избранное", favOnly, "chip-fav", () => { favOnly = !favOnly; });
   if (games.length >= 2) games.forEach((g) => chip(g, g === gameFilter, "", () => { gameFilter = g === gameFilter ? "" : g; }));
+  friends.forEach((n) => chip("с кем: " + n, n === friendFilter, "chip-friend", () => { friendFilter = n === friendFilter ? "" : n; }));
   tags.forEach((t) => chip("#" + t, t === tagFilter, "chip-tag", () => { tagFilter = t === tagFilter ? "" : t; }));
 }
 
@@ -482,9 +496,11 @@ function renderClips() {
   grid.innerHTML = "";
   const shown = clips.filter((c) => (!gameFilter || topicOf(c) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
+    && (!friendFilter || friendsOf(c).includes(friendFilter))
     && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
       || fmtDate(c.mtime).includes(query) || (c.show || "").toLowerCase().includes(query) || (c.label || "").toLowerCase().includes(query)
-      || shownGame(c).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
+      || shownGame(c).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))
+      || friendsOf(c).some((n) => n.toLowerCase().includes(query))));
   $("empty").hidden = clips.length > 0;
   shownClips = shown;
   shown.forEach((clip) => {
@@ -526,7 +542,10 @@ function renderClips() {
     star.setAttribute("aria-pressed", clip.favorite ? "true" : "false");
     star.onclick = async () => {
       clip.favorite = !clip.favorite;
-      await api.set_favorite(clip.path, clip.favorite);
+      if (await api.set_favorite(clip.path, clip.favorite) === false) {
+        clip.favorite = !clip.favorite;
+        flash("Не удалось сохранить пометку — файл избранного сейчас недоступен", true);
+      }
       renderChips();
       renderClips();
     };

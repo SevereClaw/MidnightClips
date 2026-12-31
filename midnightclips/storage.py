@@ -1,14 +1,12 @@
 """Где лежат клипы: выбор папки (в том числе на другом диске) и перенос уже сохранённых клипов."""
-import json
 import os
 import shutil
 import threading
 import time
 
-from . import APP_NAME
+from . import APP_NAME, marks
 
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
-MARKS_FILE = ".midnightclips.json"   # избранное и теги — переезжают вместе с клипами
 CHUNK = 8 * 1024 * 1024
 
 
@@ -85,6 +83,13 @@ def free_space(path):
         return shutil.disk_usage(probe).free
     except OSError:
         return None
+
+
+def same_disk(a, b):
+    try:
+        return os.stat(a).st_dev == os.stat(b).st_dev
+    except OSError:
+        return False
 
 
 def _unique(path):
@@ -219,35 +224,23 @@ class Mover:
     @staticmethod
     def _move_marks(old_root, new_root, renamed):
         """Избранное и теги — в новую папку (с учётом уже лежащих там)."""
-        old_file = os.path.join(old_root, MARKS_FILE)
-        try:
-            with open(old_file, "r", encoding="utf-8") as f:
-                old = json.load(f)
-        except (OSError, ValueError):
+        old, _state = marks.read(old_root)
+        if not old:
             return
-        if not isinstance(old, dict) or not old:
-            return
-        new_file = os.path.join(new_root, MARKS_FILE)
-        try:
-            with open(new_file, "r", encoding="utf-8") as f:
-                merged = json.load(f)
-            if not isinstance(merged, dict):
-                merged = {}
-        except (OSError, ValueError):
-            merged = {}
+        merged, state = marks.read(new_root)
+        if state == marks.LOCKED:
+            return   # пометки новой папки не прочитать — не затираем их, старые остаются на месте
         for key, value in old.items():
             if os.path.isfile(os.path.join(new_root, renamed.get(key, key))):
                 merged[renamed.get(key, key)] = value
+        if not marks.write(new_root, merged):
+            return
+        left = {k: v for k, v in old.items() if os.path.isfile(os.path.join(old_root, k))}
         try:
-            with open(new_file + ".tmp", "w", encoding="utf-8") as f:
-                json.dump(merged, f, ensure_ascii=False, indent=1)
-            os.replace(new_file + ".tmp", new_file)
-            left = {k: v for k, v in old.items() if os.path.isfile(os.path.join(old_root, k))}
             if left:
-                with open(old_file, "w", encoding="utf-8") as f:
-                    json.dump(left, f, ensure_ascii=False, indent=1)
+                marks.write(old_root, left)
             else:
-                os.remove(old_file)
+                marks.remove(old_root)
         except OSError:
             pass
 
