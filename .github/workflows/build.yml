@@ -98,6 +98,10 @@ jobs:
         run: python tests/test_montage.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить замедление, приближение, переходы и музыку в монтаже
+        run: python tests/test_montage_fx.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить подпись на превью (игра или «запись» с друзьями)
         run: python tests/test_activity.py
         env:

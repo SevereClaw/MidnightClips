@@ -91,7 +91,9 @@ class App:
         # видео не из папки клипов, которые пользователь сам перетащил или выбрал для монтажа
         self.external = set()
         self.montage_path = os.path.join(data_dir(), "montage.json")
-        for piece in self.load_montage():
+        saved = self.load_montage()
+        self.music = {saved["opts"]["music"]} - {""}   # музыка, которую пользователь выбрал для монтажа
+        for piece in saved["pieces"]:
             if not self.library.inside(piece["path"]):
                 self.external.add(os.path.normcase(os.path.abspath(piece["path"])))
         self.media = MediaServer(self.allowed)
@@ -141,21 +143,39 @@ class App:
             out.append({"path": path, "name": os.path.splitext(os.path.basename(path))[0]})
         return out
 
+    @staticmethod
+    def clean_montage(data, allowed=lambda _path: True):
+        """Монтаж из файла или из интерфейса: {"pieces": [...], "opts": {...}}. Раньше хранился просто список кусков."""
+        if not isinstance(data, dict):
+            data = {"pieces": data}
+        pieces = []
+        for p in (data.get("pieces") if isinstance(data.get("pieces"), list) else [])[:200]:
+            try:
+                path = str(p["path"])
+                if not allowed(path):
+                    continue
+                piece = {"path": path, "name": str(p.get("name") or ""), "a": round(float(p.get("a") or 0), 3),
+                         "b": round(float(p["b"]), 3) if p.get("b") is not None else None,
+                         "tracks": clip_tools.clean_tracks(p.get("tracks"))}
+                piece.update(clip_tools.clean_piece_fx(p))
+                pieces.append(piece)
+            except (KeyError, TypeError, ValueError):
+                continue
+        return {"pieces": pieces, "opts": clip_tools.clean_montage_opts(data.get("opts"))}
+
     def load_montage(self):
         try:
             with open(self.montage_path, "r", encoding="utf-8") as f:
-                data = json.load(f)
+                return self.clean_montage(json.load(f))
         except (OSError, ValueError):
-            return []
-        out = []
-        for p in data if isinstance(data, list) else []:
-            try:
-                out.append({"path": str(p["path"]), "name": str(p.get("name") or ""), "a": float(p.get("a") or 0),
-                            "b": float(p["b"]) if p.get("b") is not None else None,
-                            "tracks": clip_tools.clean_tracks(p.get("tracks"))})
-            except (KeyError, TypeError, ValueError):
-                continue
-        return out[:200]
+            return self.clean_montage([])
+
+    def montage_opts(self, opts):
+        """Переходы и музыка из интерфейса. Музыкой может быть только файл, который пользователь выбрал сам."""
+        opts = clip_tools.clean_montage_opts(opts)
+        if opts["music"] and opts["music"] not in self.music:
+            opts.update(music="", music_name="")
+        return opts
 
     def bind_file_drop(self):
         """Видео, перетащенные из Проводника в окно, — в монтаж. Полный путь к файлу даёт pywebview."""
@@ -1515,19 +1535,10 @@ class Api:
     def get_montage(self):
         return self._app.load_montage()
 
-    def save_montage(self, pieces):
-        """Монтаж сохраняется между запусками программы."""
-        clean = []
-        for p in list(pieces or [])[:200]:
-            try:
-                path = str(p["path"])
-                if not self._app.allowed(path):
-                    continue
-                clean.append({"path": path, "name": str(p.get("name") or ""), "a": round(float(p.get("a") or 0), 3),
-                              "b": round(float(p["b"]), 3) if p.get("b") is not None else None,
-                              "tracks": clip_tools.clean_tracks(p.get("tracks"))})
-            except (KeyError, TypeError, ValueError):
-                continue
+    def save_montage(self, data):
+        """Монтаж сохраняется между запусками программы: {"pieces", "opts"}."""
+        clean = self._app.clean_montage(data, self._app.allowed)
+        clean["opts"] = self._app.montage_opts(clean["opts"])
         try:
             tmp = self._app.montage_path + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
@@ -1536,6 +1547,29 @@ class Api:
         except OSError:
             return False
         return True
+
+    def pick_music(self):
+        """Выбрать музыку для монтажа: {"path", "name"}, {"error"} или None, если передумали."""
+        import webview
+        types = ("Музыка (%s)" % ";".join("*" + e for e in clip_tools.MUSIC_EXT), "Все файлы (*.*)")
+        try:
+            result = self._app.window.create_file_dialog(webview.OPEN_DIALOG, file_types=types)
+        except Exception:
+            try:
+                result = self._app.window.create_file_dialog(webview.OPEN_DIALOG)
+            except Exception:
+                result = None
+        if not result:
+            return None
+        path = os.path.abspath(result[0] if isinstance(result, (list, tuple)) else result)
+        if not self._app.ffmpeg or not clip_tools.audio_tracks(self._app.ffmpeg, path):
+            return {"error": "В этом файле нет звука — выберите mp3, wav, m4a, ogg или flac."}
+        self._app.music.add(path)
+        return {"path": path, "name": os.path.splitext(os.path.basename(path))[0]}
+
+    def music_url(self, path):
+        """Адрес музыки для просмотра монтажа (пусто — файла нет)."""
+        return self._app.media.allow(path) if path in self._app.music and os.path.isfile(path) else ""
 
     def add_videos(self):
         """«Добавить видео…»: выбрать файлы на компьютере (их можно и просто перетащить в окно)."""
@@ -1688,8 +1722,8 @@ class Api:
             return None
         return clip_tools.wave_peaks(self._app.ffmpeg, path, os.path.join(cache_dir(), "waves"))
 
-    def montage(self, pieces):
-        """Склеить куски разных клипов в один ролик. pieces = [{path, start, end, tracks}]. Ролик ложится
+    def montage(self, pieces, opts=None):
+        """Склеить куски разных клипов в один ролик. pieces = [{path, start, end, tracks, speed, zoom, cx, cy}]. Ролик ложится
         в папку первого клипа под именем «Монтаж <дата>»."""
         clean = []
         for p in list(pieces or [])[:80]:
@@ -1698,9 +1732,11 @@ class Api:
                 if not (self._app.allowed(path) and os.path.isfile(path)):
                     return False
                 tracks = p.get("tracks")
-                clean.append({"path": path, "start": float(p["start"]), "end": float(p["end"]),
-                              "tracks": clip_tools.clean_tracks(tracks),
-                              "gate": self._app.gate_for(path) if self._app.library.inside(path) else None})
+                piece = {"path": path, "start": float(p["start"]), "end": float(p["end"]),
+                         "tracks": clip_tools.clean_tracks(tracks),
+                         "gate": self._app.gate_for(path) if self._app.library.inside(path) else None}
+                piece.update(clip_tools.clean_piece_fx(p))
+                clean.append(piece)
             except (KeyError, TypeError, ValueError):
                 return False
         if not clean:
@@ -1709,7 +1745,7 @@ class Api:
         first = clean[0]["path"]
         folder = os.path.dirname(first) if self._app.library.inside(first) else self._app.cfg.clips_dir()
         out = os.path.join(folder, "Монтаж %s.mp4" % time.strftime("%Y-%m-%d %H-%M-%S"))
-        return self._app.tools.montage(clean, clip_tools.unique(out))
+        return self._app.tools.montage(clean, clip_tools.unique(out), self._app.montage_opts(opts))
 
     def cancel_job(self, job_id=None):
         return self._app.tools.cancel(int(job_id) if job_id else None)

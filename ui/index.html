@@ -87,7 +87,7 @@
         </div>
       </header>
       <div class="mv-screen" id="mvScreen">
-        <video id="mvVideo" preload="auto"></video>
+        <div class="mv-pic" id="mvPic"><video id="mvVideo" preload="auto"></video></div>
         <div class="mv-hello" id="mvHello"><b>Перетащите клипы на дорожку</b>из списка внизу или видео прямо из Проводника</div>
       </div>
       <div class="mv-controls">
@@ -100,6 +100,28 @@
         <span class="mv-zoom-label">Масштаб</span>
         <input type="range" class="vol" id="mvZoom" min="0" max="100" step="1" value="0" title="Масштаб дорожки (Ctrl + колесо мыши)" tabindex="-1">
         <button class="cbtn" id="mvFit" title="Вся дорожка на экране">Уместить</button>
+      </div>
+      <div class="mv-controls mv-fx">
+        <label title="Скорость выбранного куска. Чтобы замедлить только момент, вырежьте его кнопкой «Разрезать»">Скорость
+          <select id="mvSpeed">
+            <option value="0.25">×0,25</option><option value="0.5">×0,5</option><option value="0.75">×0,75</option>
+            <option value="1">обычная</option><option value="1.5">×1,5</option><option value="2">×2</option><option value="4">×4</option>
+          </select></label>
+        <label title="Приблизить часть кадра в выбранном куске. Что именно — выберите, потянув картинку">Приближение
+          <select id="mvCloser">
+            <option value="1">нет</option><option value="1.25">×1,25</option><option value="1.5">×1,5</option>
+            <option value="2">×2</option><option value="3">×3</option><option value="4">×4</option>
+          </select></label>
+        <small id="mvFxHint"></small>
+        <span class="pgap"></span>
+        <label title="Наплыв между кусками. Виден в готовом ролике, в просмотре куски сменяются сразу. Части одного разрезанного клипа стыкуются без перехода">Переходы
+          <select id="mvFades">
+            <option value="0">нет</option><option value="0.3">короткие</option><option value="0.6">плавные</option><option value="1">долгие</option>
+          </select></label>
+        <button class="cbtn" id="mvMusicPick" title="Музыка на весь ролик: короткая повторяется, в конце затихает"></button>
+        <input type="range" class="vol" id="mvMusicVol" min="0" max="1" step="0.01" title="Громкость музыки" aria-label="Громкость музыки" tabindex="-1" hidden>
+        <label id="mvDuckRow" title="Музыка сама становится тише, когда говорите вы или друзья в Discord. Слышно в готовом ролике. Работает для клипов с отдельными дорожками" hidden><input type="checkbox" id="mvDuck">тише под голос</label>
+        <button class="cbtn" id="mvMusicOff" title="Убрать музыку" aria-label="Убрать музыку" hidden>✕</button>
       </div>
       <div class="mv-timeline" id="mvTimeline">
         <div class="mv-inner" id="mvInner">
