@@ -342,6 +342,59 @@ def fx_track(ffmpeg, src, cache_dir, fx):
     return out
 
 
+# ---- монтаж: скорость, приближение, переходы, музыка
+
+MUSIC_EXT = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".flac", ".wma")
+VOICE_TRACKS = ("микрофон", CLEAN_VOICE.lower(), "discord")   # под эти дорожки музыка становится тише
+
+
+def _number(value, low, high, default):
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, value)) if value == value else default
+
+
+def clean_piece_fx(p):
+    """Скорость и приближение куска монтажа из интерфейса — только то, что отличается от обычного."""
+    out = {}
+    speed = round(_number(p.get("speed"), 0.25, 4, 1.0), 3)
+    zoom = round(_number(p.get("zoom"), 1, 4, 1.0), 3)
+    if speed != 1:
+        out["speed"] = speed
+    if zoom != 1:   # cx, cy — куда приблизить: 0 — левый (верхний) край кадра, 1 — правый (нижний)
+        out.update(zoom=zoom, cx=round(_number(p.get("cx"), 0, 1, 0.5), 4), cy=round(_number(p.get("cy"), 0, 1, 0.5), 4))
+    return out
+
+
+def clean_montage_opts(opts):
+    """Настройки всего ролика: {"fade": секунд перехода, "music": путь, "music_name", "music_vol": 0..1, "duck": bool}."""
+    opts = opts if isinstance(opts, dict) else {}
+    music = str(opts.get("music") or "")
+    return {"fade": round(_number(opts.get("fade"), 0, 2, 0.0), 2), "music": music,
+            "music_name": str(opts.get("music_name") or "")[:200] if music else "",
+            "music_vol": round(_number(opts.get("music_vol"), 0, 1, 0.35), 2), "duck": bool(opts.get("duck", True))}
+
+
+def fade_between(prev, cur, fade):
+    """Длина перехода между соседними кусками {"path", "a", "b", "dur"} (так же считает mvFade в ui/app.js).
+    Разрезанный кусок, продолжающий предыдущий, стыкуется без перехода: иначе замедление посреди клипа
+    начиналось бы с наплыва."""
+    if prev["path"] == cur["path"] and abs(cur["a"] - prev["b"]) < 0.05:
+        return 0.0
+    d = min(fade, prev["dur"] * 0.4, cur["dur"] * 0.4)
+    return d if d >= 0.1 else 0.0
+
+
+def tempo_filter(speed):
+    """Скорость звука без изменения высоты голоса. atempo умеет не медленнее 0,5 — дальше двумя шагами."""
+    if abs(speed - 1) < 0.001:
+        return ""
+    steps = [0.5, speed / 0.5] if speed < 0.5 else [speed]
+    return ",".join("atempo=%.4f" % s for s in steps)
+
+
 def track_chain(*parts):
     """Цепочка фильтров одной дорожки: пустые части пропускаются, совсем пусто — anull."""
     return ",".join(p for p in parts if p) or "anull"
@@ -619,12 +672,13 @@ class ClipTools:
             crop = 0.5
         return self._enqueue(action, name, label, self._run, (path, action, start, end, tracks, segments, gate, url, label, crop))
 
-    def montage(self, pieces, out_path):
-        """Склеить куски разных клипов в один ролик: pieces = [{"path", "start", "end", "tracks"}, ...]."""
+    def montage(self, pieces, out_path, opts=None):
+        """Склеить куски разных клипов в один ролик: pieces = [{"path", "start", "end", "tracks", "speed", "zoom", "cx", "cy"}, ...],
+        opts — переходы и музыка (см. clean_montage_opts)."""
         if not pieces:
             return 0
         return self._enqueue("montage", os.path.splitext(os.path.basename(out_path))[0], "",
-                             self._run_montage, (pieces, out_path))
+                             self._run_montage, (pieces, out_path, opts))
 
     def _enqueue(self, action, name, channel, fn, args):
         with self._lock:
@@ -660,9 +714,9 @@ class ClipTools:
         data.update(payload)
         self.on_event(kind, data)
 
-    def _run_montage(self, pieces, out_path):
+    def _run_montage(self, pieces, out_path, opts=None):
         try:
-            total = self._join(pieces, out_path, "Склеиваю…")
+            total = self._join(pieces, out_path, "Склеиваю…", opts)
             self._done("montage", "Ролик склеен: %d %s, %s" % (len(pieces), plural(len(pieces), "кусок", "куска", "кусков"),
                                                              clock(total)), out_path)
         except Fail as exc:
@@ -673,10 +727,15 @@ class ClipTools:
         finally:
             self._proc = None
 
-    def _join(self, pieces, out_path, label):
+    def _join(self, pieces, out_path, label, opts=None):
         """Склейка с перекодированием: каждый кусок режется точно по кадру, приводится к размеру и частоте
         первого куска (другое разрешение — с чёрными полями), звук — к 48 кГц стерео. Кодирует видеокарта,
         если она есть; не вышло — процессор."""
+        opts = clean_montage_opts(opts)
+        music = opts["music"]
+        if music and not os.path.isfile(music):
+            raise Fail("Файл с музыкой не найден: %s. Выберите другой или уберите музыку." % os.path.basename(music))
+        duck = bool(music) and opts["duck"]
         if len(pieces) > 80:
             raise Fail("Слишком много кусков — больше 80 за раз не склеить.")
         infos = {}
@@ -686,7 +745,7 @@ class ClipTools:
         first = infos[pieces[0]["path"]]
         w, h = first["w"] & ~1, first["h"] & ~1
         fps = max(10, min(120, int(round(first["fps"])) or 60))
-        args, chains, joins, total = [], [], "", 0.0
+        args, chains, spans, voiced = [], [], [], False
         for i, p in enumerate(pieces):
             info = infos[p["path"]]
             a = max(0.0, float(p["start"]))
@@ -694,14 +753,23 @@ class ClipTools:
             b = info["duration"] if end <= 0 else min(info["duration"], end)   # 0 — до конца клипа
             if b - a < 0.1:
                 raise Fail("Кусок из %s слишком короткий." % os.path.basename(p["path"]))
-            dur = b - a
-            total += dur
-            args += ["-ss", "%.3f" % a, "-t", "%.3f" % dur, "-i", p["path"]]
-            chains.append("[%d:v:0]scale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,"
+            fx = clean_piece_fx(p)
+            speed = fx.get("speed", 1.0)
+            args += ["-ss", "%.3f" % a, "-t", "%.3f" % (b - a), "-i", p["path"]]
+            # длина — целое число кадров: иначе картинка и звук расходились бы на долю кадра с каждым стыком
+            dur = max(1, round((b - a) / speed * fps)) / fps
+            spans.append({"path": p["path"], "a": a, "b": b, "dur": dur})
+            pre = ""
+            if "zoom" in fx:
+                pre += "crop=iw/%.3f:ih/%.3f:(iw-ow)*%.4f:(ih-oh)*%.4f," % (fx["zoom"], fx["zoom"], fx["cx"], fx["cy"])
+            if speed != 1:
+                pre += "setpts=(PTS-STARTPTS)/%.3f," % speed
+            chains.append("[%d:v:0]%sscale=%d:%d:force_original_aspect_ratio=decrease,pad=%d:%d:(ow-iw)/2:(oh-ih)/2:color=black,"
                           "setsar=1,fps=%d,format=yuv420p,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=1,"
-                          "trim=duration=%.3f[v%d]" % (i, w, h, w, h, fps, dur, i))
+                          "trim=duration=%.5f[v%d]" % (i, pre, w, h, w, h, fps, dur, i))
             n = info["audio"]
-            extra = extra_tracks(audio_tracks(self.ffmpeg, p["path"])) if n >= 2 else set()
+            names = audio_tracks(self.ffmpeg, p["path"]) if n >= 2 else []
+            extra = extra_tracks(names)
             full = [t for t in range(1, n) if t not in extra]
             tracks = p.get("tracks")
             chosen, vols = pick_tracks(tracks, n) if tracks is not None and n >= 2 else (None, {})
@@ -715,9 +783,21 @@ class ClipTools:
                     chosen = every
                 else:
                     gates = {}
-            fix = "aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=%.3f,asetpts=PTS-STARTPTS" % dur
+            fix = track_chain("aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo", tempo_filter(speed),
+                              "apad,atrim=duration=%.5f,asetpts=PTS-STARTPTS" % dur)
+            if duck:   # отдельно собираем только голоса: по ним музыка становится тише
+                talk = [t for t in (chosen if chosen is not None else full) if t < len(names) and names[t].lower() in VOICE_TRACKS]
+                voiced = voiced or bool(talk)
+                for t in talk:
+                    own = track_chain(gate_filter(gate.get(t) or gate.get(str(t)), a), vols.get(t, ""))
+                    chains.append("[%d:a:%d]%s[t%d_%d]" % (i, t, own, i, t))
+                if talk:
+                    chains.append("%samix=inputs=%d:normalize=0,%s[k%d]" % (
+                        "".join("[t%d_%d]" % (i, t) for t in talk), len(talk), fix, i))
+                else:
+                    chains.append("anullsrc=r=48000:cl=stereo,atrim=duration=%.5f[k%d]" % (dur, i))
             if n == 0 or (chosen is not None and not chosen):
-                chains.append("anullsrc=r=48000:cl=stereo,atrim=duration=%.3f[a%d]" % (dur, i))
+                chains.append("anullsrc=r=48000:cl=stereo,atrim=duration=%.5f[a%d]" % (dur, i))
             elif gates:
                 for t in chosen:
                     chains.append("[%d:a:%d]%s[g%d_%d]" % (i, t, gates.get(t) or "anull", i, t))
@@ -731,8 +811,25 @@ class ClipTools:
             else:
                 mix = "".join("[%d:a:%d]" % (i, t) for t in chosen)
                 chains.append("%samix=inputs=%d:normalize=0,%s[a%d]" % (mix, len(chosen), fix, i))
-            joins += "[v%d][a%d]" % (i, i)
-        graph = ";".join(chains) + ";%sconcat=n=%d:v=1:a=1[v][a]" % (joins, len(pieces))
+        total = self._join_graph(chains, spans, fps, opts["fade"], ["a", "k"] if duck else ["a"])
+        if music:
+            args += ["-stream_loop", "-1", "-i", music]   # короткая музыка повторяется
+            out = min(2.0, total / 4)
+            chains.append("[%d:a:0]aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,atrim=duration=%.3f,"
+                          "asetpts=PTS-STARTPTS,volume=%.3f,afade=t=out:st=%.3f:d=%.3f[music]" % (
+                              len(pieces), total, opts["music_vol"], total - out, out))
+            tune = "[music]"
+            if duck and voiced:
+                chains.append("[music][outk]sidechaincompress=threshold=0.02:ratio=8:attack=60:release=700[tune]")
+                tune = "[tune]"
+            elif duck:
+                chains.append("[outk]anullsink")
+            chains.append("[outa]%samix=inputs=2:normalize=0:duration=first,alimiter=limit=0.97:level=0[a]" % tune)
+        else:
+            chains.append("[outa]anull[a]")
+        graph = ";".join(chains)
+        if sys.platform == "win32" and len(graph) + sum(len(x) + 3 for x in args) > 31000:   # предел командной строки Windows
+            raise Fail("Кусков слишком много для одной склейки — склейте ролик двумя частями.")
         mbps = max(6, min(80, int(self.cfg["bitrate_mbps"])))
         part = out_path + ".part"
         last = None
@@ -745,7 +842,7 @@ class ClipTools:
                 video = ["-c:v", enc, "-quality", "quality", "-rc", "vbr_peak", "-b:v", "%dM" % mbps, "-maxrate", "%dM" % (mbps * 2)]
             else:
                 video = ["-c:v", enc, "-preset", "medium", "-b:v", "%dM" % mbps, "-maxrate", "%dM" % (mbps * 2)]
-            cmd = args + ["-filter_complex", graph, "-map", "[v]", "-map", "[a]"] + video + [
+            cmd = args + ["-filter_complex", graph, "-map", "[outv]", "-map", "[a]"] + video + [
                 "-g", str(fps * 2), "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", "-f", "mp4", part]
             try:
                 self._ffmpeg(cmd, total, 0, 100, label)
@@ -763,6 +860,37 @@ class ClipTools:
                 except OSError:
                     pass
         raise last or Fail("Склейка не получилась.")
+
+    @staticmethod
+    def _join_graph(chains, spans, fps, fade, sounds):
+        """Дописать в chains стыковку кусков [v0][a0]… в [outv][outa] (и [outk] — голоса для музыки).
+        Куски без перехода склеиваются встык, такие группы — наплывом. Возвращает длину ролика."""
+        groups, fades = [[0]], []
+        for i in range(1, len(spans)):
+            d = fade_between(spans[i - 1], spans[i], fade)
+            if d:
+                fades.append(max(1, round(d * fps)) / fps)
+                groups.append([i])
+            else:
+                groups[-1].append(i)
+        last = len(groups) - 1
+        for g, items in enumerate(groups):
+            name = (lambda s, _g=g: "[out%s]" % s if not last else "[g%s%d]" % (s, _g))
+            chains.append("%sconcat=n=%d:v=1:a=%d[c%d]%s" % (
+                "".join("[v%d]" % i + "".join("[%s%d]" % (s, i) for s in sounds) for i in items),
+                len(items), len(sounds), g, "".join(name(s) for s in sounds)))
+            chains.append("[c%d]settb=AVTB,fps=%d%s" % (g, fps, name("v")))
+        total = sum(spans[i]["dur"] for i in groups[0])
+        before = {s: "[g%s0]" % s for s in ["v"] + sounds}
+        for g in range(1, len(groups)):
+            d = fades[g - 1]
+            for s in ["v"] + sounds:
+                out = "[out%s]" % s if g == last else "[j%s%d]" % (s, g)
+                how = "xfade=transition=fade:duration=%.5f:offset=%.5f" % (d, total - d) if s == "v" else "acrossfade=d=%.5f:c1=tri:c2=tri" % d
+                chains.append("%s[g%s%d]%s%s" % (before[s], s, g, how, out))
+                before[s] = out
+            total += sum(spans[i]["dur"] for i in groups[g]) - d
+        return total
 
     def _join_encoders(self):
         """Кодировщики для склейки: сначала видеокарта (быстро), последним — процессор (работает всегда)."""

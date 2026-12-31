@@ -86,6 +86,8 @@ const demoApi = {
   },
   cleanup_preview: async (days, gb) => ({ count: days || gb ? 3 : 0, bytes: 1.25e9 }),
   media_url: async () => window.DEMO_VIDEO || "",
+  pick_music: async () => ({ path: "C:\\Music\\Backside of the TV.mp3", name: "Backside of the TV" }),
+  music_url: async () => window.DEMO_MUSIC || "",
   clip_tracks: async () => ["Всё вместе", "Микрофон", "Голос без эффекта", "Игра", "Discord", "Остальное"],
   set_voices_off: async () => true,
   set_voices_vol: async () => true,
@@ -148,6 +150,7 @@ let clips = [];
 let gameFilter = "";
 let favOnly = false;
 let tagFilter = "";
+let friendFilter = "";
 let shownClips = [];
 const picked = new Set();   // пути выбранных клипов
 let recSince = null;
@@ -452,6 +455,13 @@ const thumbObserver = new IntersectionObserver((entries) => {
   });
 }, { rootMargin: "200px" });
 
+// С кем записан клип: кто сидел в голосовом канале и чьи фразы попали в клип («Друг» — имя не узнали).
+function friendsOf(clip) {
+  return [...new Set([...(clip.people || []), ...(clip.voices || []).map((v) => v.name)])].filter((n) => n && n !== "Друг");
+}
+
+const FRIEND_CHIPS = 8;   // кнопками — самые частые; остальных находит поиск
+
 function renderChips() {
   const games = [...new Set(clips.map(topicOf).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
   const tags = [...new Set(clips.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "ru"));
@@ -461,8 +471,13 @@ function renderChips() {
   if (games.length < 2) gameFilter = "";
   if (gameFilter && !games.includes(gameFilter)) gameFilter = "";
   if (tagFilter && !tags.includes(tagFilter)) tagFilter = "";
+  const met = new Map();
+  clips.forEach((c) => friendsOf(c).forEach((n) => met.set(n, (met.get(n) || 0) + 1)));
+  if (friendFilter && !met.has(friendFilter)) friendFilter = "";
+  const friends = [...met.keys()].sort((a, b) => met.get(b) - met.get(a) || a.localeCompare(b, "ru")).slice(0, FRIEND_CHIPS);
+  if (friendFilter && !friends.includes(friendFilter)) friends.push(friendFilter);
   if (!hasFav) favOnly = false;
-  if (games.length < 2 && !tags.length && !hasFav) return;
+  if (games.length < 2 && !tags.length && !hasFav && !friends.length) return;
   const chip = (label, active, cls, fn) => {
     const b = document.createElement("button");
     b.className = "chip" + (cls ? " " + cls : "") + (active ? " is-active" : "");
@@ -470,9 +485,10 @@ function renderChips() {
     b.onclick = () => { fn(); renderChips(); renderClips(); };
     box.appendChild(b);
   };
-  chip("Все", !gameFilter && !favOnly && !tagFilter, "", () => { gameFilter = ""; favOnly = false; tagFilter = ""; });
+  chip("Все", !gameFilter && !favOnly && !tagFilter && !friendFilter, "", () => { gameFilter = ""; favOnly = false; tagFilter = ""; friendFilter = ""; });
   if (hasFav) chip("★ Избранное", favOnly, "chip-fav", () => { favOnly = !favOnly; });
   if (games.length >= 2) games.forEach((g) => chip(g, g === gameFilter, "", () => { gameFilter = g === gameFilter ? "" : g; }));
+  friends.forEach((n) => chip("с кем: " + n, n === friendFilter, "chip-friend", () => { friendFilter = n === friendFilter ? "" : n; }));
   tags.forEach((t) => chip("#" + t, t === tagFilter, "chip-tag", () => { tagFilter = t === tagFilter ? "" : t; }));
 }
 
@@ -482,9 +498,11 @@ function renderClips() {
   grid.innerHTML = "";
   const shown = clips.filter((c) => (!gameFilter || topicOf(c) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
+    && (!friendFilter || friendsOf(c).includes(friendFilter))
     && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
       || fmtDate(c.mtime).includes(query) || (c.show || "").toLowerCase().includes(query) || (c.label || "").toLowerCase().includes(query)
-      || shownGame(c).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))));
+      || shownGame(c).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))
+      || friendsOf(c).some((n) => n.toLowerCase().includes(query))));
   $("empty").hidden = clips.length > 0;
   shownClips = shown;
   shown.forEach((clip) => {
@@ -526,7 +544,10 @@ function renderClips() {
     star.setAttribute("aria-pressed", clip.favorite ? "true" : "false");
     star.onclick = async () => {
       clip.favorite = !clip.favorite;
-      await api.set_favorite(clip.path, clip.favorite);
+      if (await api.set_favorite(clip.path, clip.favorite) === false) {
+        clip.favorite = !clip.favorite;
+        flash("Не удалось сохранить пометку — файл избранного сейчас недоступен", true);
+      }
       renderChips();
       renderClips();
     };
@@ -2257,7 +2278,9 @@ $("btnAddChannel").onclick = () => {
 // Куски лежат на дорожке друг за другом, ширина — по длительности. Клипы перетаскиваются на дорожку
 // из списка внизу или из Проводника, куски — мышью по дорожке, края кусков подрезаются ручками.
 
-let montage = [];        // [{path, name, a, b, tracks}] — b = null: до конца (пока длина не известна)
+let montage = [];        // [{path, name, a, b, tracks, speed?, zoom?, cx?, cy?}] — b = null: до конца (пока длина не известна)
+const MV_OPTS = { fade: 0, music: "", music_name: "", music_vol: 0.35, duck: true };
+let mvOpts = Object.assign({}, MV_OPTS);   // настройки всего ролика: переходы и музыка
 let mvBusy = false;      // идёт склейка монтажа
 let mvJobId = 0;
 const mvVideo = $("mvVideo");
@@ -2269,26 +2292,42 @@ let mvCur = -1, mvPath = null, mvToken = 0, mvWantPlay = false;
 let mvDropIndex = null, mvDropAt = 0;   // куда класть видео, перетащенные из Проводника
 const MV_MIN = 0.2;
 
-function mvLen(p) { return Math.max(0, p.b != null ? p.b - p.a : (mvInfo[p.path] ? mvInfo[p.path].duration - p.a : 0)); }
-function mvStarts() { const out = []; let t = 0; montage.forEach((p) => { out.push(t); t += mvLen(p); }); return out; }
-function mvTotal() { return montage.reduce((sum, p) => sum + mvLen(p), 0); }
+const mvSpeed = (p) => p.speed || 1;
+function mvLen(p) {   // сколько кусок длится в ролике — с учётом скорости
+  return Math.max(0, p.b != null ? p.b - p.a : (mvInfo[p.path] ? mvInfo[p.path].duration - p.a : 0)) / mvSpeed(p);
+}
+function mvFade(i) {   // длина перехода перед куском i (так же считает fade_between в tools.py)
+  const prev = montage[i - 1], p = montage[i];
+  if (!prev || !p || !mvOpts.fade || (prev.path === p.path && prev.b != null && Math.abs(p.a - prev.b) < 0.05)) return 0;
+  const d = Math.min(mvOpts.fade, mvLen(prev) * 0.4, mvLen(p) * 0.4);
+  return d >= 0.1 ? d : 0;
+}
+function mvStarts() {   // при переходе куски накладываются: следующий начинается раньше, чем кончился предыдущий
+  const out = [];
+  let end = 0;
+  montage.forEach((p, i) => { const s = end - mvFade(i); out.push(s); end = s + mvLen(p); });
+  return out;
+}
+function mvTotal() { const s = mvStarts(), last = montage.length - 1; return last < 0 ? 0 : s[last] + mvLen(montage[last]); }
 function mvLocate(T) {
   const starts = mvStarts();
   for (let i = 0; i < montage.length; i++) if (T < starts[i] + mvLen(montage[i]) - 0.001) return { i, local: Math.max(0, T - starts[i]) };
   const last = montage.length - 1;
   return { i: last, local: last >= 0 ? mvLen(montage[last]) : 0 };
 }
-function mvRemember() { mvUndo.push(JSON.stringify({ montage, mvSel })); if (mvUndo.length > 80) mvUndo.shift(); }
+function mvRemember() { mvUndo.push(JSON.stringify({ montage, mvSel, mvOpts })); if (mvUndo.length > 80) mvUndo.shift(); }
 function mvUndoStep() {
   const last = mvUndo.pop();
   if (!last) { flash("Отменять нечего"); return; }
   const st = JSON.parse(last);
-  montage = st.montage; mvSel = st.mvSel;
+  montage = st.montage; mvSel = st.mvSel; mvOpts = st.mvOpts;
+  mvLoadMusic();
+  mvLook();
   mvChanged();
 }
 function mvChanged() {   // что-то поменялось: сохранить, перерисовать, обновить счётчик
   clearTimeout(mvSaveTimer);
-  mvSaveTimer = setTimeout(() => api.save_montage(montage), 400);
+  mvSaveTimer = setTimeout(() => api.save_montage({ pieces: montage, opts: mvOpts }), 400);
   $("navMontage").hidden = !montage.length;
   $("navMontage").textContent = montage.length;
   montage.forEach((p) => mvEnsure(p.path));
@@ -2343,16 +2382,22 @@ function mvRender() {
     const dur = mvInfo[p.path] && mvInfo[p.path].duration;
     if (mvStrip[p.path] && dur) {   // кадры именно той части клипа, что осталась в куске
       el.style.backgroundImage = 'url("' + mvStrip[p.path] + '")';
-      el.style.backgroundSize = dur * mvPps + "px 100%";
-      el.style.backgroundPosition = (-p.a * mvPps) + "px 0";
+      el.style.backgroundSize = dur / mvSpeed(p) * mvPps + "px 100%";
+      el.style.backgroundPosition = (-p.a / mvSpeed(p) * mvPps) + "px 0";
     }
-    el.title = prettyName(niceName(p.name)) + " · " + fmtTime(p.a) + " – " + fmtTime(p.a + len) + "\nТащите — поменять порядок, края — подрезать";
+    el.title = prettyName(niceName(p.name)) + " · " + fmtTime(p.a) + " – " + fmtTime(p.a + len * mvSpeed(p)) + "\nТащите — поменять порядок, края — подрезать";
     el.innerHTML = '<div class="mv-h l" data-side="l"></div><div class="mv-h r" data-side="r"></div>';
     const name = document.createElement("b"); name.textContent = (i + 1) + ". " + prettyName(niceName(p.name));
-    const time = document.createElement("em"); time.textContent = fmtTime(len);
+    const time = document.createElement("em"); time.textContent = [fmtTime(len), p.speed ? "×" + mvNum(p.speed) : "", p.zoom ? "🔍" + mvNum(p.zoom) : ""].filter(Boolean).join(" · ");
     const x = document.createElement("button"); x.className = "mv-x"; x.textContent = "×"; x.title = "Убрать с дорожки";
     x.addEventListener("pointerdown", (e) => e.stopPropagation());
     x.onclick = (e) => { e.stopPropagation(); mvRemember(); montage.splice(i, 1); mvSel = -1; mvChanged(); };
+    const fade = mvFade(i);
+    if (fade) {
+      const f = document.createElement("i");
+      f.className = "mv-fade"; f.style.width = fade * mvPps + "px";
+      el.appendChild(f);
+    }
     el.append(name, time, x);
     track.appendChild(el);
   });
@@ -2374,6 +2419,7 @@ function mvRender() {
   $("mvUndo").disabled = !mvUndo.length;
   $("mvJoin").disabled = !montage.length || mvBusy;
   $("mvClear").disabled = !montage.length;
+  mvRenderFx();
   mvDrawHead();
 }
 function mvDrawHead() {
@@ -2413,7 +2459,7 @@ $("mvTrack").addEventListener("pointerdown", (e) => {
   if (handle) {
     mvRemember();
     const p = montage[i];
-    mvDrag = { kind: "trim", i, side: handle.dataset.side, x0: e.clientX, a0: p.a, b0: p.b != null ? p.b : p.a + mvLen(p) };
+    mvDrag = { kind: "trim", i, side: handle.dataset.side, x0: e.clientX, a0: p.a, b0: p.b != null ? p.b : p.a + mvLen(p) * mvSpeed(p) };
   } else {
     mvDrag = { kind: "move", i, x0: e.clientX, moved: false, el: block };
   }
@@ -2426,11 +2472,13 @@ $("mvTrack").addEventListener("pointermove", (e) => {
   const dx = e.clientX - mvDrag.x0;
   if (mvDrag.kind === "trim") {
     const p = montage[mvDrag.i], dur = (mvInfo[p.path] && mvInfo[p.path].duration) || mvDrag.b0;
-    if (mvDrag.side === "l") p.a = Math.max(0, Math.min(mvDrag.a0 + dx / mvPps, mvDrag.b0 - MV_MIN));
-    else p.b = Math.min(dur, Math.max(mvDrag.b0 + dx / mvPps, p.a + MV_MIN));
+    if (mvDrag.side === "l") p.a = Math.max(0, Math.min(mvDrag.a0 + dx / mvPps * mvSpeed(p), mvDrag.b0 - MV_MIN * mvSpeed(p)));
+    else p.b = Math.min(dur, Math.max(mvDrag.b0 + dx / mvPps * mvSpeed(p), p.a + MV_MIN * mvSpeed(p)));
     mvRender();
-    const starts = mvStarts();
-    mvSeek(starts[mvDrag.i] + (mvDrag.side === "l" ? 0 : mvLen(p) - 0.04));   // видно кадр, на котором встанет край
+    const local = mvDrag.side === "l" ? 0 : Math.max(0, mvLen(p) - 0.04);
+    mvT = mvStarts()[mvDrag.i] + local;
+    mvLoad(mvDrag.i, local, false);   // видно кадр, на котором встанет край
+    mvDrawHead();
     return;
   }
   if (!mvDrag.moved && Math.abs(dx) < 6) return;
@@ -2521,7 +2569,8 @@ async function mvLoad(i, local, play) {
     if (token !== mvToken) return;
   }
   mvCur = i;
-  mvVideo.currentTime = p.a + local;
+  mvVideo.currentTime = p.a + local * mvSpeed(p);
+  mvLook();
   if (play) mvVideo.play().catch(() => {});
 }
 function mvSeek(T) {
@@ -2542,21 +2591,138 @@ function mvToggle() {
 function mvLoop() {
   if (!mvVideo.paused && mvCur >= 0 && montage[mvCur]) {
     const p = montage[mvCur], t = mvVideo.currentTime;
-    const end = p.a + mvLen(p);
-    if (t >= end - 0.03) {   // кусок кончился — следующий
-      if (mvCur + 1 < montage.length) mvLoad(mvCur + 1, 0, true);
+    const end = p.a + mvLen(p) * mvSpeed(p);
+    if (t >= end - 0.03 * mvSpeed(p)) {   // кусок кончился — следующий
+      if (mvCur + 1 < montage.length) mvLoad(mvCur + 1, mvFade(mvCur + 1), true);   // начало следующего уже «прошло» в переходе
       else { mvVideo.pause(); mvT = mvTotal(); }
-    } else mvT = mvStarts()[mvCur] + Math.max(0, t - p.a);
+    } else mvT = mvStarts()[mvCur] + Math.max(0, t - p.a) / mvSpeed(p);
     mvDrawHead();
     const box = $("mvTimeline"), x = mvT * mvPps;   // метка не уходит за край
     if (x > box.scrollLeft + box.clientWidth - 40) box.scrollLeft = x - 80;
   }
+  mvSyncMusic();
   requestAnimationFrame(mvLoop);
 }
 requestAnimationFrame(mvLoop);
 ["play", "pause"].forEach((n) => mvVideo.addEventListener(n, mvDrawHead));
 $("mvPlay").onclick = mvToggle;
-$("mvScreen").addEventListener("click", mvToggle);
+
+// ---- скорость и приближение куска, переходы и музыка ролика
+const mvMusic = new Audio();
+let mvMusicPath = "";
+const mvNum = (v) => String(v).replace(".", ",");
+function mvLook() {   // показать в просмотре скорость и приближение текущего куска
+  const p = montage[mvCur];
+  mvVideo.playbackRate = p ? mvSpeed(p) : 1;
+  const zoom = (p && p.zoom) || 1, pic = $("mvPic"), box = $("mvScreen");
+  const vw = mvVideo.videoWidth, vh = mvVideo.videoHeight, bw = box.clientWidth, bh = box.clientHeight;
+  if (vw && vh && bw && bh) {   // рамка ровно по картинке: приближение не вылезает на чёрные поля
+    const k = Math.min(bw / vw, bh / vh);
+    Object.assign(pic.style, { width: vw * k + "px", height: vh * k + "px", left: (bw - vw * k) / 2 + "px", top: (bh - vh * k) / 2 + "px" });
+  }
+  mvVideo.style.transform = zoom > 1 ? "scale(" + zoom + ")" : "";
+  mvVideo.style.transformOrigin = p && p.zoom ? p.cx * 100 + "% " + p.cy * 100 + "%" : "";
+  box.classList.toggle("is-zoomed", zoom > 1);
+}
+function mvRenderFx() {
+  const p = montage[mvSel];
+  $("mvSpeed").disabled = $("mvCloser").disabled = !p;
+  $("mvSpeed").value = String(p ? mvSpeed(p) : 1);
+  $("mvCloser").value = String((p && p.zoom) || 1);
+  $("mvFxHint").textContent = !p ? "Выберите кусок на дорожке" : p.zoom ? "Тяните картинку — выберите, что приблизить" : "";
+  $("mvFades").value = String(mvOpts.fade);
+  $("mvMusicPick").textContent = mvOpts.music ? "♪ " + mvOpts.music_name : "Добавить музыку…";
+  ["mvMusicVol", "mvDuckRow", "mvMusicOff"].forEach((id) => { $(id).hidden = !mvOpts.music; });
+  $("mvMusicVol").value = mvOpts.music_vol;
+  $("mvDuck").checked = mvOpts.duck;
+}
+function mvShowPiece(i) {   // просмотр — на кусок i, если сейчас показан другой
+  if (mvCur === i) { mvLook(); return; }
+  mvT = mvStarts()[i];
+  mvLoad(i, 0, false);
+}
+$("mvSpeed").onchange = (e) => {
+  const p = montage[mvSel], v = parseFloat(e.target.value);
+  if (!p) return;
+  mvRemember();
+  if (p.b == null && mvInfo[p.path]) p.b = mvInfo[p.path].duration || null;
+  if (v === 1) delete p.speed; else p.speed = v;
+  mvShowPiece(mvSel);
+  mvChanged();
+  mvSeek(mvStarts()[mvSel] + mvFade(mvSel));
+};
+$("mvCloser").onchange = (e) => {
+  const p = montage[mvSel], v = parseFloat(e.target.value);
+  if (!p) return;
+  mvRemember();
+  if (v === 1) { delete p.zoom; delete p.cx; delete p.cy; }
+  else Object.assign(p, { zoom: v, cx: p.cx != null ? p.cx : 0.5, cy: p.cy != null ? p.cy : 0.5 });
+  mvShowPiece(mvSel);
+  mvChanged();
+};
+$("mvFades").onchange = (e) => { mvRemember(); mvOpts.fade = parseFloat(e.target.value); mvCur = -1; mvChanged(); mvSeek(mvT); };
+$("mvMusicPick").onclick = async () => {
+  const got = await api.pick_music();
+  if (!got) return;
+  if (got.error) { flash(got.error, true); return; }
+  mvRemember();
+  Object.assign(mvOpts, { music: got.path, music_name: got.name });
+  mvLoadMusic();
+  mvChanged();
+};
+$("mvMusicOff").onclick = () => { mvRemember(); Object.assign(mvOpts, { music: "", music_name: "" }); mvLoadMusic(); mvChanged(); };
+$("mvMusicVol").oninput = (e) => { mvOpts.music_vol = parseFloat(e.target.value); mvChanged(); };
+$("mvDuck").onchange = (e) => { mvRemember(); mvOpts.duck = e.target.checked; mvChanged(); };
+async function mvLoadMusic() {
+  const path = mvOpts.music;
+  if (path === mvMusicPath) return;
+  mvMusicPath = path;
+  mvMusic.pause();
+  const url = path ? await api.music_url(path) : "";
+  if (path !== mvMusicPath) return;
+  if (url) mvMusic.src = url; else mvMusic.removeAttribute("src");
+  if (path && !url) flash("Файл с музыкой не найден: " + mvOpts.music_name, true);
+}
+["mvSpeed", "mvCloser", "mvFades"].forEach((id) => $(id).addEventListener("change", (e) => e.target.blur()));   // пробел — снова «играть»
+mvMusic.loop = true;
+function mvSyncMusic() {   // музыка в просмотре идёт вместе с роликом
+  const on = !mvVideo.paused && mvOpts.music && mvMusic.duration > 0;
+  if (!on) { if (!mvMusic.paused) mvMusic.pause(); return; }
+  mvMusic.volume = Math.max(0, Math.min(1, mvOpts.music_vol));
+  const want = mvT % mvMusic.duration, off = Math.abs(mvMusic.currentTime - want);
+  if (Math.min(off, mvMusic.duration - off) > 0.4) mvMusic.currentTime = want;
+  if (mvMusic.paused) mvMusic.play().catch(() => {});
+}
+mvVideo.addEventListener("loadedmetadata", mvLook);
+// экран: нажатие — играть или пауза, а у приближённого куска можно тянуть картинку
+let mvPan = null;
+$("mvScreen").addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  const p = montage[mvCur];
+  mvPan = { x: e.clientX, y: e.clientY, cx: p ? p.cx : 0, cy: p ? p.cy : 0, p: p && p.zoom ? p : null, moved: false };
+  $("mvScreen").setPointerCapture(e.pointerId);
+});
+$("mvScreen").addEventListener("pointermove", (e) => {
+  if (!mvPan || !mvPan.p) return;
+  const dx = e.clientX - mvPan.x, dy = e.clientY - mvPan.y, p = mvPan.p, pic = $("mvPic");
+  if (!mvPan.moved) {
+    if (Math.hypot(dx, dy) < 5) return;
+    mvPan.moved = true;
+    mvRemember();
+    mvSel = mvCur;
+  }
+  const to = (from, d, size) => Math.max(0, Math.min(1, from - d / (size * (p.zoom - 1))));
+  p.cx = to(mvPan.cx, dx, pic.clientWidth);
+  p.cy = to(mvPan.cy, dy, pic.clientHeight);
+  mvLook();
+});
+$("mvScreen").addEventListener("pointerup", () => {
+  const pan = mvPan;
+  mvPan = null;
+  if (!pan) return;
+  if (pan.moved) mvChanged(); else mvToggle();
+});
+$("mvScreen").addEventListener("pointercancel", () => { mvPan = null; });
 
 // ---- резка и прочее
 function mvSplit() {
@@ -2564,8 +2730,8 @@ function mvSplit() {
   const { i, local } = mvLocate(mvT), p = montage[i], len = mvLen(p);
   if (local < MV_MIN || len - local < MV_MIN) { flash("Слишком близко к краю куска"); return; }
   mvRemember();
-  const cut = p.a + local;
-  montage.splice(i, 1, Object.assign({}, p, { b: cut }), Object.assign({}, p, { a: cut, b: p.a + len }));
+  const cut = p.a + local * mvSpeed(p);
+  montage.splice(i, 1, Object.assign({}, p, { b: cut }), Object.assign({}, p, { a: cut, b: p.a + len * mvSpeed(p) }));
   mvSel = i + 1;
   mvChanged();
 }
@@ -2586,6 +2752,8 @@ $("mvClear").onclick = async () => {
   if (await ask({ title: "Очистить монтаж?", text: "Все куски уйдут с дорожки. Сами клипы и видео не удаляются.", okLabel: "Очистить" }) !== true) return;
   mvRemember();
   montage = []; mvSel = -1; mvT = 0; mvCur = -1; mvPath = null;
+  mvOpts = Object.assign({}, MV_OPTS, { fade: mvOpts.fade, music_vol: mvOpts.music_vol, duck: mvOpts.duck });
+  mvLoadMusic();
   mvVideo.pause(); mvVideo.removeAttribute("src"); mvVideo.load();
   mvChanged();
 };
@@ -2599,8 +2767,9 @@ $("mvJoin").onclick = async () => {
   mvBusy = true;
   mvShowJob({ stage: "Начинаю склейку…", percent: null });
   mvRender();
-  const pieces = montage.map((p) => ({ path: p.path, start: p.a, end: p.b != null ? p.b : 0, tracks: p.tracks }));
-  if (!(await api.montage(pieces))) mvFinishJob({ ok: false, text: "Сейчас занято другой задачей — подождите." });
+  const pieces = montage.map((p) => ({ path: p.path, start: p.a, end: p.b != null ? p.b : 0, tracks: p.tracks,
+    speed: p.speed, zoom: p.zoom, cx: p.cx, cy: p.cy }));
+  if (!(await api.montage(pieces, mvOpts))) mvFinishJob({ ok: false, text: "Сейчас занято другой задачей — подождите." });
 };
 $("mvCancel").onclick = () => api.cancel_job(mvJobId || null);
 function mvShowJob(job) {
@@ -2635,7 +2804,7 @@ document.addEventListener("keydown", (e) => {
   if (tag === "BUTTON") el.blur();
   action();
 });
-window.addEventListener("resize", () => { if ($("view-montage").classList.contains("is-active")) mvRender(); });
+window.addEventListener("resize", () => { if ($("view-montage").classList.contains("is-active")) { mvRender(); mvLook(); } });
 
 // ---- список клипов внизу
 function mvRenderBin() {
@@ -2686,8 +2855,11 @@ $("selJoin").onclick = () => {
   flash("Клипы на дорожке монтажа: подрежьте их и нажмите «Склеить в один ролик»");
 };
 async function loadMontage() {   // монтаж сохраняется между запусками
-  const list = await api.get_montage();
-  if (Array.isArray(list) && list.length) { montage = list; mvChanged(); }
+  const saved = await api.get_montage();
+  if (!saved || !Array.isArray(saved.pieces)) return;
+  mvOpts = Object.assign({}, MV_OPTS, saved.opts);
+  mvLoadMusic();
+  if (saved.pieces.length) { montage = saved.pieces; mvChanged(); }
 }
 
 // Steal Your Voice запущен — можно выбрать его пресет на время записи

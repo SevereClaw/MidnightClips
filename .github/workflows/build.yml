@@ -98,6 +98,10 @@ jobs:
         run: python tests/test_montage.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить замедление, приближение, переходы и музыку в монтаже
+        run: python tests/test_montage_fx.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить подпись на превью (игра или «запись» с друзьями)
         run: python tests/test_activity.py
         env:
@@ -116,6 +120,10 @@ jobs:
           PYTHONUTF8: "1"
       - name: Проверить окно без рамки (перетаскивание, растягивание, разворачивание)
         run: python tests/test_window_win.py
+        env:
+          PYTHONUTF8: "1"
+      - name: Проверить запасную копию избранного и слежение за местом на диске
+        run: python tests/test_marks_space.py
         env:
           PYTHONUTF8: "1"
       - name: Проверить выключение компьютера (без ошибок, запись сохраняется)

@@ -20,6 +20,7 @@ from collections import deque
 from datetime import datetime
 
 from . import audio as audio_mod
+from . import storage
 from .tools import CLEAN_VOICE
 from .games import nice_game
 
@@ -117,6 +118,18 @@ def safe_name(text, fallback="Клип"):
     return cleaned[:60] or fallback
 
 
+# Место на диске считается с запасом: сколько останется после сборки mp4 из уже записанного.
+SPACE_LOW = 5 * 1024 ** 3    # во время записи — предупредить
+SPACE_STOP = 1024 ** 3       # ... остановить и сохранить
+SPACE_IDLE = 2 * 1024 ** 3   # без записи — предупредить, что клипы скоро некуда будет сохранять
+
+
+def disk_name(path):
+    """«D:» для сообщений; без буквы диска (сетевая папка) — сам путь."""
+    drive = os.path.splitdrive(os.path.abspath(path))[0] if path else ""
+    return drive if len(drive) == 2 else path
+
+
 class Recorder:
     def __init__(self, cfg, ffmpeg, work_dir, log_path, on_event, monitors=None, diag=None, engine=None,
                  find_window=None, detect_game=None):
@@ -142,6 +155,7 @@ class Recorder:
         self._session = 0
         self._rec_first = None            # имя первого кусочка обычной записи
         self._rec_title = ""
+        self._size_cache = {}             # размеры закрытых кусочков идущей записи — для проверки места
         self._encoders = None
         self._hevc = set()
         self._good = None                 # последний сработавший вариант захвата
@@ -362,6 +376,12 @@ class Recorder:
         segments = self._segments()
         if not segments:
             return False
+        left, path = self._space_left([])
+        if left is not None and left < SPACE_STOP:
+            self.on_event("error", {"text": "Мало места на диске %s — запись не начата. Освободите хотя бы %d ГБ." % (
+                disk_name(path), SPACE_LOW // 1024 ** 3)})
+            return False
+        self._size_cache = {}
         self._rec_first = os.path.basename(segments[-1])
         self._rec_title = title
         self.recording_since = time.time()
@@ -1819,7 +1839,7 @@ class Recorder:
                                     "markers": self._markers_for(out_path, pressed), "span": self._span(out_path, pressed)})
         else:
             self._remove(out_path)
-            self.on_event("error", {"text": "Не получилось сохранить клип. Подробности — в журнале."})
+            self.on_event("error", {"text": self._save_error(chosen, "не получилось сохранить клип")})
 
     def _finish_recording(self, wait_next=True, exclude_prefix=None):
         first, title = self._rec_first, self._rec_title
@@ -1848,7 +1868,61 @@ class Recorder:
         else:
             if out_path:
                 self._remove(out_path)
-            self.on_event("error", {"text": "Не получилось сохранить запись. Подробности — в журнале."})
+            self.on_event("error", {"text": self._save_error(chosen, "не получилось сохранить запись")})
+
+    # ---------------------------------------------------- место на диске
+
+    def _space_need(self, segments):
+        """Сколько места займёт сборка mp4 из кусочков: (на диске буфера, на диске клипов). Кусочки сначала
+        склеиваются во временный файл, а после сбоя захвата каждая часть ещё и собирается отдельно."""
+        groups = {}
+        for path in segments:
+            name = os.path.basename(path)
+            size = self._size_cache.get(name)
+            if size is None:
+                try:
+                    size = self._seg_size(path)
+                except OSError:
+                    continue
+                if path not in segments[-2:]:   # закрытый кусочек больше не вырастет
+                    self._size_cache[name] = size
+            groups[name[:6]] = groups.get(name[:6], 0) + size
+        total = sum(groups.values())
+        work = total + (max(groups.values()) if len(groups) > 1 else 0)
+        return work, total
+
+    def _space_left(self, segments):
+        """Сколько останется на самом тесном диске, если собрать mp4 сейчас: (байт, путь) или (None, "")."""
+        work, clips = self._space_need(segments)
+        target = self.cfg.clips_dir()
+        if storage.same_disk(self.work_dir, target):
+            disks = [(target, work + clips)]
+        else:
+            disks = [(target, clips), (self.work_dir, work)]
+        left = [(free - need, path) for path, need in disks for free in [storage.free_space(path)] if free is not None]
+        return min(left) if left else (None, "")
+
+    def check_space(self):
+        """Хватает ли места: {"level": ok / low / stop, "left": байт, "disk": "D:", "recording": bool}.
+        stop — запись пора останавливать, пока её ещё есть куда сохранить."""
+        first = self._rec_first
+        if self._save_lock.locked():   # идёт сборка mp4: временный файл сейчас занимает место, но это ненадолго
+            return {"level": "busy", "left": None, "disk": "", "recording": first is not None}
+        if first is None:
+            self._size_cache = {}
+            left, path = self._space_left([])
+            level = "low" if left is not None and left < SPACE_IDLE else "ok"
+        else:
+            left, path = self._space_left([p for p in self._segments() if os.path.basename(p) >= first])
+            level = "ok" if left is None or left >= SPACE_LOW else "low" if left >= SPACE_STOP else "stop"
+        return {"level": level, "left": left, "disk": disk_name(path), "recording": first is not None}
+
+    def _save_error(self, segments, what):
+        """Почему не сохранилось: не хватило места или что-то другое."""
+        left, path = self._space_left(segments)
+        if left is not None and left < 50 * 1024 ** 2:
+            return "Не хватило места на диске %s — %s. Освободите место." % (disk_name(path), what)
+        return what[0].upper() + what[1:] + ". Подробности — в журнале."
 
     # ------------------------------------------------------------- события
 
