@@ -5,6 +5,7 @@
 делает библиотеки импорта (build\\fflib\\*.lib): с ними движок mccap кодирует видео сам.
 """
 import glob
+import hashlib
 import os
 import re
 import shutil
@@ -14,18 +15,49 @@ import urllib.request
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl-shared.zip"
+# Версия закреплена: сборка «latest» меняется каждый день и могла сломать запись без единой правки у нас.
+# Берите сборку за последний день месяца (хранится два года, остальные — две недели) из стабильной ветки n…;
+# сумма — в файле checksums.sha256 той же сборки: https://github.com/BtbN/FFmpeg-Builds/releases
+BUILD = "autobuild-2026-12-31-12-43"
+NAME = "ffmpeg-n9.1-70-g8012bd6348-win64-gpl-shared-9.1.zip"
+SHA256 = "0f20e09e8488cb414206742534610d12b863a365a85ed654026f1056a3912ca9"
+URL = "https://github.com/BtbN/FFmpeg-Builds/releases/download/%s/%s" % (BUILD, NAME)
 SDK = os.path.join(ROOT, "ffmpeg_sdk")
 LIBS = os.path.join(ROOT, "build", "fflib")
+STAMP = os.path.join(SDK, "version.txt")   # какая версия уже скачана
 NEEDED = ["avcodec", "avformat", "avutil"]
 
 
+def have():
+    try:
+        with open(STAMP, encoding="utf-8") as f:
+            return f.read().strip() == NAME and bool(glob.glob(os.path.join(ROOT, "avcodec-*.dll")))
+    except OSError:
+        return False
+
+
+def libs():
+    return sorted(os.path.basename(p) for n in NEEDED for p in glob.glob(os.path.join(ROOT, n + "-*.dll")))
+
+
+def check(archive):
+    seen = hashlib.sha256()
+    with open(archive, "rb") as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b""):
+            seen.update(chunk)
+    if seen.hexdigest() != SHA256:
+        os.remove(archive)
+        raise SystemExit("FFmpeg: не сошлась контрольная сумма — файл скачался с ошибкой или его подменили")
+
+
 def fetch():
-    if os.path.isdir(os.path.join(SDK, "include", "libavcodec")) and glob.glob(os.path.join(ROOT, "avcodec-*.dll")):
+    if have():
         return
     archive = os.path.join(ROOT, "ffmpeg.zip")
-    print("Скачиваю FFmpeg...", flush=True)
+    print("Скачиваю FFmpeg: " + NAME, flush=True)
     urllib.request.urlretrieve(URL, archive)
+    check(archive)
+    before = libs()
     tmp = os.path.join(ROOT, "ffmpeg_tmp")
     shutil.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(archive) as z:
@@ -40,6 +72,11 @@ def fetch():
     shutil.rmtree(SDK, ignore_errors=True)
     os.makedirs(SDK)
     shutil.copytree(os.path.join(top, "include"), os.path.join(SDK, "include"))
+    engine = os.path.join(ROOT, "mccap.exe")
+    if before and before != libs() and os.path.isfile(engine):
+        os.remove(engine)   # движок собран под библиотеки прежней версии и с новыми не запустится — build.bat соберёт заново
+    with open(STAMP, "w", encoding="utf-8") as f:
+        f.write(NAME)
     shutil.rmtree(tmp, ignore_errors=True)
     os.remove(archive)
 

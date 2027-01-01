@@ -1,9 +1,11 @@
 """Автообновление из релизов GitHub.
 
-Проверяет последний релиз, скачивает MidnightClips-win64.zip, после выхода
-программы копирует новые файлы поверх старых и запускает её снова.
+Проверяет последний релиз, скачивает MidnightClips-win64.zip и сверяет контрольную сумму. После выхода
+программы готовит новую версию рядом со старой, подменяет её и запускает. Если новая не встала или
+упала при запуске, возвращается старая.
 Работает только в собранной версии (exe), из исходников — выключено.
 """
+import hashlib
 import json
 import os
 import re
@@ -29,35 +31,129 @@ $dst = '@DST@'
 $tmp = '@TMP@'
 $log = '@LOG@'
 $exeArgs = '@ARGS@'
+$signal = '@SIGNAL@'
+$exe = Join-Path $dst 'MidnightClips.exe'
+$fresh = Join-Path $dst '_update_new'
+$old = Join-Path $dst '_update_old'
 function Log($m) {
   try { Add-Content -LiteralPath $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $m) -Encoding UTF8 } catch {}
 }
+# Движок захвата, ffmpeg и прочее из папки программы могли не закрыться вместе с ней — тогда их файлы
+# заняты и заменить их нельзя (обновление «не доходило»). Закрываем всё, что запущено из этой папки.
+function Stop-Left {
+  try {
+    $root = (Resolve-Path -LiteralPath $dst).ProviderPath.TrimEnd('\') + '\'
+    $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) })
+    foreach ($p in $left) {
+      Log ("stop " + $p.ProcessName + " (" + $p.Id + ")")
+      try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { Log ("stop failed: " + $_.Exception.Message) }
+    }
+    if ($left.Count -gt 0) { Start-Sleep -Milliseconds 1200 }
+  } catch { Log ("process check failed: " + $_.Exception.Message) }
+}
+function Remove-Dir($path) {
+  if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }
+}
+# Все ли файлы из $a есть в $b и того же размера.
+function Assert-Same($a, $b) {
+  foreach ($item in @(Get-ChildItem -LiteralPath $a -Force)) {
+    $copy = Get-Item -LiteralPath (Join-Path $b $item.Name) -Force -ErrorAction Stop
+    if ($item.PSIsContainer) { Assert-Same $item.FullName $copy.FullName }
+    elseif ($copy.Length -ne $item.Length) { throw ("incomplete file " + $item.Name) }
+  }
+}
+# Новая версия сначала целиком копируется рядом со старой и сверяется — старая в это время не тронута.
+function Copy-Fresh {
+  Remove-Dir $fresh
+  New-Item -ItemType Directory -Path $fresh -ErrorAction Stop | Out-Null
+  foreach ($item in @(Get-ChildItem -LiteralPath $src -Force)) {
+    Copy-Item -LiteralPath $item.FullName -Destination $fresh -Recurse -Force -ErrorAction Stop
+  }
+  Assert-Same $src $fresh
+}
+# Вернуть старую версию. Имена — то, что уже успели отложить.
+function Restore-Old($names) {
+  $good = $true
+  foreach ($n in $names) {
+    $back = $false
+    for ($k = 0; $k -lt 10 -and -not $back; $k++) {
+      try {
+        $kept = Join-Path $old $n
+        if (Test-Path -LiteralPath $kept) {
+          Remove-Dir (Join-Path $dst $n)
+          Move-Item -LiteralPath $kept -Destination (Join-Path $dst $n) -ErrorAction Stop
+        }
+        $back = $true
+      } catch { Log ("restore failed: " + $_.Exception.Message); Start-Sleep -Seconds 1 }
+    }
+    if (-not $back) { $good = $false }
+  }
+  return $good
+}
+# Подмена — переименованием: это мгновенно. Не вышло — всё возвращается на место.
+function Switch-Version {
+  Remove-Dir $old
+  New-Item -ItemType Directory -Path $old -ErrorAction Stop | Out-Null
+  $moved = @()
+  try {
+    foreach ($n in $names) {
+      $now = Join-Path $dst $n
+      if (Test-Path -LiteralPath $now) {
+        Move-Item -LiteralPath $now -Destination (Join-Path $old $n) -ErrorAction Stop
+        $moved += $n
+      }
+      Move-Item -LiteralPath (Join-Path $fresh $n) -Destination $now -ErrorAction Stop
+    }
+  } catch {
+    $why = $_.Exception.Message
+    if (-not (Restore-Old $moved)) { $script:broken = $true }
+    throw $why
+  }
+}
+function Start-App {
+  try {
+    if ($exeArgs) { $p = Start-Process -FilePath $exe -ArgumentList $exeArgs -WorkingDirectory $dst -PassThru -ErrorAction Stop }
+    else { $p = Start-Process -FilePath $exe -WorkingDirectory $dst -PassThru -ErrorAction Stop }
+    $null = $p.Handle   # без этого PowerShell не узнает код выхода
+    Log "started"
+    return $p
+  } catch { Log ("start failed: " + $_.Exception.Message); return $null }
+}
+
 Log "update start: $src -> $dst"
 try { Wait-Process -Id $procId -Timeout 40 -ErrorAction SilentlyContinue } catch {}
 Start-Sleep -Milliseconds 700
-# Движок захвата, ffmpeg и прочее из папки программы могли не закрыться вместе с ней — тогда их файлы
-# заняты и копирование не проходит (обновление «не доходило»). Закрываем всё, что запущено из этой папки.
-try {
-  $root = (Resolve-Path -LiteralPath $dst).Path.TrimEnd('\') + '\'
-  $left = @(Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($root, [System.StringComparison]::OrdinalIgnoreCase) })
-  foreach ($p in $left) {
-    Log ("stop " + $p.ProcessName + " (" + $p.Id + ")")
-    try { Stop-Process -Id $p.Id -Force -ErrorAction Stop } catch { Log ("stop failed: " + $_.Exception.Message) }
-  }
-  if ($left.Count -gt 0) { Start-Sleep -Milliseconds 1200 }
-} catch { Log ("process check failed: " + $_.Exception.Message) }
+Stop-Left
+$names = @(Get-ChildItem -LiteralPath $src -Force | ForEach-Object { $_.Name })
+$broken = $false
 $ok = $false
-for ($i = 0; $i -lt 15 -and -not $ok; $i++) {
-  try { Copy-Item -Path (Join-Path $src '*') -Destination $dst -Recurse -Force -ErrorAction Stop; $ok = $true }
+for ($i = 0; $i -lt 15 -and -not $ok -and -not $broken; $i++) {
+  try { Copy-Fresh; Switch-Version; $ok = $true }
   catch { Log ("copy failed: " + $_.Exception.Message); Start-Sleep -Seconds 2 }
 }
 Log "copied: $ok"
-$exe = Join-Path $dst 'MidnightClips.exe'
-try {
-  if ($exeArgs) { Start-Process -FilePath $exe -ArgumentList $exeArgs -WorkingDirectory $dst -ErrorAction Stop }
-  else { Start-Process -FilePath $exe -WorkingDirectory $dst -ErrorAction Stop }
-  Log "started"
-} catch { Log ("start failed: " + $_.Exception.Message) }
+try { Remove-Item -LiteralPath $signal -Force -ErrorAction Stop } catch {}
+$p = Start-App
+if ($ok) {
+  # Новая версия подаёт знак, когда её окно открылось. Упала раньше — возвращаем прежнюю.
+  $bad = ($null -eq $p)
+  for ($i = 0; $i -lt 360 -and -not $bad; $i++) {
+    if (Test-Path -LiteralPath $signal) { Log "confirmed"; break }
+    if ($p.HasExited) {
+      if ($p.ExitCode -ne 0) { Log ("new version failed: exit code " + $p.ExitCode); $bad = $true }
+      break
+    }
+    Start-Sleep -Milliseconds 500
+  }
+  if ($bad) {
+    Stop-Left
+    if (Restore-Old $names) { Log "rolled back: True" } else { Log "rolled back: False"; $broken = $true }
+    $null = Start-App
+  }
+}
+# Если вернуть старую версию не удалось, её файлы остаются в _update_old — их можно достать вручную.
+try { Remove-Dir $fresh } catch {}
+if (-not $broken) { try { Remove-Dir $old } catch {} }
 Start-Sleep -Seconds 2
 Set-Location $env:TEMP
 Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
@@ -65,13 +161,14 @@ Log "done"
 """
 
 
-def build_script(pid, src, dst, tmp, log, exe_args=""):
+def build_script(pid, src, dst, tmp, log, exe_args="", signal=""):
     """Текст установщика. Значения вшиты в сам скрипт: у PowerShell -File
     пустой аргумент теряется, и из-за этого обновление 0.1.2-0.1.4 не ставилось."""
     def q(value):
         return str(value).replace("'", "''")
     return (APPLY_PS1.replace("@PID@", str(int(pid))).replace("@SRC@", q(src)).replace("@DST@", q(dst))
-            .replace("@TMP@", q(tmp)).replace("@LOG@", q(log)).replace("@ARGS@", q(exe_args)))
+            .replace("@TMP@", q(tmp)).replace("@LOG@", q(log)).replace("@SIGNAL@", q(signal or os.path.join(tmp, "started")))
+            .replace("@ARGS@", q(exe_args)))
 
 
 def launch_script(script_text, folder):
@@ -103,6 +200,7 @@ class Updater:
         self.install_dir = os.path.dirname(sys.executable) if self.enabled else ""
         self._marker = os.path.join(data_dir, "update_attempt.json")
         self._log = os.path.join(data_dir, "update.log")
+        self._signal = os.path.join(data_dir, "update_started")   # новая версия запустилась — откат не нужен
         self._lock = threading.Lock()
         self.status = "idle"                # idle / checking / downloading / ready / current / error / disabled
         self.latest = ""                    # номер найденной версии
@@ -120,6 +218,15 @@ class Updater:
         self.status, self.message = status, message
         self.on_event("update", self.snapshot())
 
+    def confirm_started(self):
+        """Окно открылось — сказать установщику (если это он нас запустил), что новая версия работает."""
+        if self.enabled:
+            try:
+                with open(self._signal, "w", encoding="utf-8") as f:
+                    f.write(__version__)
+            except OSError:
+                pass
+
     # ------------------------------------------------------------ проверка
 
     def fetch_latest(self):
@@ -127,11 +234,12 @@ class Updater:
             "User-Agent": APP_NAME + "/" + __version__, "Accept": "application/vnd.github+json"})
         with urllib.request.urlopen(request, timeout=20) as response:
             release = json.loads(response.read().decode("utf-8"))
-        url = ""
+        url = digest = ""
         for asset in release.get("assets", []):
             if asset.get("name") == ASSET:
                 url = asset.get("browser_download_url", "")
-        return release.get("tag_name", ""), url
+                digest = asset.get("digest") or ""   # "sha256:…" — считает сам GitHub
+        return release.get("tag_name", ""), url, digest
 
     def check(self, download=True):
         """Проверить и (если есть новее) скачать. Возвращает True, когда обновление готово к установке."""
@@ -144,7 +252,7 @@ class Updater:
             if not ready:
                 self._set("checking")
             try:
-                tag, url = self.fetch_latest()
+                tag, url, digest = self.fetch_latest()
             except Exception as exc:
                 if ready:
                     return True   # уже скачанная версия никуда не делась
@@ -163,7 +271,7 @@ class Updater:
                 return False
             self._set("downloading")
             try:
-                self._download(url)
+                self._download(url, digest)
             except Exception as exc:
                 self._cleanup()
                 self._set("error", "Не удалось скачать обновление: %s" % exc)
@@ -173,12 +281,20 @@ class Updater:
         finally:
             self._lock.release()
 
-    def _download(self, url):
+    def _download(self, url, digest=""):
         self._tmp = tempfile.mkdtemp(prefix="MidnightClips_update_")
         archive = os.path.join(self._tmp, ASSET)
         request = urllib.request.Request(url, headers={"User-Agent": APP_NAME + "/" + __version__})
         with urllib.request.urlopen(request, timeout=60) as response, open(archive, "wb") as out:
-            shutil.copyfileobj(response, out, 1024 * 1024)
+            seen = hashlib.sha256()
+            while True:
+                chunk = response.read(1024 * 1024)
+                if not chunk:
+                    break
+                seen.update(chunk)
+                out.write(chunk)
+        if digest.startswith("sha256:") and seen.hexdigest() != digest[7:].lower():
+            raise RuntimeError("файл скачался с ошибкой (не сошлась контрольная сумма)")
         unpacked = os.path.join(self._tmp, "new")
         with zipfile.ZipFile(archive) as z:
             z.extractall(unpacked)
@@ -235,7 +351,7 @@ class Updater:
             with open(self._marker, "w", encoding="utf-8") as f:
                 json.dump({"version": self.latest, "time": time.time(), "tries": tries}, f)
             text = build_script(os.getpid(), self._src, self.install_dir, self._tmp,
-                                self._log, exe_args)
+                                self._log, exe_args, self._signal)
             launch_script(text, self._tmp)
             return True
         except Exception as exc:

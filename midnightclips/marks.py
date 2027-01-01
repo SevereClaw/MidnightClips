@@ -4,9 +4,10 @@
 основной — берётся запасной; не прочитались оба — испорченный файл откладывается в сторону, а не
 затирается пустым.
 """
-import json
 import os
 import time
+
+from . import safefile
 
 MARKS_FILE = ".midnightclips.json"
 BACKUP_FILE = ".midnightclips.backup.json"
@@ -18,39 +19,16 @@ LOCKED = "locked"       # файл есть, но сейчас не читает
 
 
 def _load(path):
-    """(пометки, что не так): "" — прочитан, missing — файла нет, bad — испорчен, locked — не открылся."""
-    try:
-        with open(path, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except FileNotFoundError:
-        return None, "missing"
-    except OSError:
-        return None, "locked"
-    except (ValueError, RecursionError):
-        return None, "bad"
-    if not isinstance(data, dict):
-        return None, "bad"
-    return {k: v for k, v in data.items() if isinstance(v, dict)}, ""
-
-
-def _put(path, data):
-    tmp = path + ".tmp"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=1)
-            f.flush()
-            os.fsync(f.fileno())   # иначе после отключения света на месте файла могут оказаться нули
-        os.replace(tmp, path)
-        return True
-    except OSError:
-        return False
+    """(пометки, что не так) — см. safefile.load."""
+    data, trouble = safefile.load(path)
+    return (None if trouble else {k: v for k, v in data.items() if isinstance(v, dict)}), trouble
 
 
 def write(root, data):
     """Записать пометки и запасную копию. False — основной файл не записался (старый при этом цел)."""
-    if not _put(os.path.join(root, MARKS_FILE), data):
+    if not safefile.put(os.path.join(root, MARKS_FILE), data):
         return False
-    _put(os.path.join(root, BACKUP_FILE), data)
+    safefile.put(os.path.join(root, BACKUP_FILE), data)
     return True
 
 
@@ -60,13 +38,13 @@ def read(root):
     data, trouble = _load(main)
     if not trouble:
         if data and not os.path.exists(backup):   # клипы из старой версии программы — копии ещё нет
-            _put(backup, data)
+            safefile.put(backup, data)
         return data, OK
     if trouble == "locked":
         return {}, LOCKED
     spare, spare_trouble = _load(backup)
     if not spare_trouble:
-        _put(main, spare)
+        safefile.put(main, spare)
         return spare, RESTORED
     if spare_trouble == "locked":
         return {}, LOCKED

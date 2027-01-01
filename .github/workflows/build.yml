@@ -3,13 +3,38 @@ name: Сборка
 on:
   push:
     branches: [main]
+  pull_request:          # только проверка, релиз выкладывается лишь из main
   workflow_dispatch:
+
+concurrency:             # новая правка в pull request отменяет прогон прежней; main и ручные прогоны не трогаем
+  group: build-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 permissions:
   contents: write
 
 jobs:
+  # Долгие проверки записи на тестовой картинке: Windows им не нужна, поэтому идут рядом друг с другом.
+  recording:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        test: [test_config, test_pipeline, test_recovery, test_presets]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Установить ffmpeg
+        if: matrix.test != 'test_config'
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Проверить ${{ matrix.test }}
+        run: python tests/${{ matrix.test }}.py
+        timeout-minutes: 8
+
   build:
+    needs: recording
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -64,6 +89,10 @@ jobs:
           PYTHONUTF8: "1"
       - name: Проверить, что медленный диск не останавливает захват
         run: python tests/test_spill.py
+        env:
+          PYTHONUTF8: "1"
+      - name: Проверить запасную копию настроек
+        run: python tests/test_config.py
         env:
           PYTHONUTF8: "1"
       - name: Проверить установщик обновлений

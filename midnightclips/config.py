@@ -1,10 +1,15 @@
-"""Настройки: хранятся в %APPDATA%/MidnightClips/settings.json."""
-import json
+"""Настройки: хранятся в %APPDATA%/MidnightClips/settings.json, рядом — запасная копия settings.backup.json."""
 import os
 import sys
 import threading
+import time
 
-from . import APP_NAME
+from . import APP_NAME, safefile
+
+OK = "ok"
+RESTORED = "restored"   # основной файл пропал или испорчен, настройки взяты из запасного
+LOST = "lost"           # испорчены оба — настройки стандартные, повреждённый файл отложен в сторону
+LOCKED = "locked"       # файл есть, но не читается (занят) — поверх не пишем, пока не прочитаем
 
 
 def data_dir():
@@ -119,14 +124,58 @@ class Config:
         self._lock = threading.Lock()
         self.data = dict(DEFAULTS)
         self.clips_dir_missing = ""
-        try:
-            with open(self.path, "r", encoding="utf-8") as f:
-                saved = json.load(f)
-            for key, value in saved.items():
-                if key in DEFAULTS and isinstance(value, type(DEFAULTS[key])):
-                    self.data[key] = value
-        except (OSError, ValueError):
-            pass
+        self._unsaved = set()       # что изменили, пока файл был занят
+        self.backup = os.path.splitext(self.path)[0] + ".backup.json"
+        for attempt in range(5):    # при запуске файл может на мгновение занять антивирус
+            saved, self.state = self._read()
+            if self.state != LOCKED:
+                break
+            if attempt < 4:
+                time.sleep(0.2)
+        self._take(saved)
+
+    def _take(self, saved):
+        for key, value in saved.items():
+            if key in DEFAULTS and key not in self._unsaved and isinstance(value, type(DEFAULTS[key])):
+                self.data[key] = value
+
+    def _read(self):
+        """(сохранённые настройки, OK / RESTORED / LOST / LOCKED)."""
+        saved, trouble = safefile.load(self.path)
+        if not trouble:
+            if not os.path.exists(self.backup):   # настройки от старой версии программы — копии ещё нет
+                safefile.put(self.backup, saved, 2)
+            return saved, OK
+        if trouble == "locked":
+            return {}, LOCKED
+        spare, spare_trouble = safefile.load(self.backup)
+        if not spare_trouble:
+            safefile.put(self.path, spare, 2)
+            return spare, RESTORED
+        if spare_trouble == "locked":
+            return {}, LOCKED
+        if trouble == "missing" and spare_trouble == "missing":   # первый запуск
+            return {}, OK
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        for path in (self.path, self.backup):   # не затирать: вдруг из файла ещё можно что-то достать
+            try:
+                os.replace(path, "%s.broken-%s.json" % (os.path.splitext(path)[0], stamp))
+            except OSError:
+                pass
+        return {}, LOST
+
+    def _save(self, changed):
+        if self.state == LOCKED:   # что в файле — неизвестно: сначала прочитать, иначе сотрём остальные настройки
+            self._unsaved |= changed
+            saved, state = self._read()
+            if state == LOCKED:
+                return
+            self._take(saved)
+            self._unsaved.clear()
+            self.state = state
+        if not safefile.put(self.path, self.data, 2):
+            raise OSError("не удалось записать " + self.path)
+        safefile.put(self.backup, self.data, 2)
 
     def __getitem__(self, key):
         return self.data[key]
@@ -168,8 +217,5 @@ class Config:
                     self.data[key] = value
                     changed.add(key)
             if changed:
-                tmp = self.path + ".tmp"
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(self.data, f, ensure_ascii=False, indent=2)
-                os.replace(tmp, self.path)
+                self._save(changed)
         return changed

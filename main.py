@@ -16,7 +16,7 @@ from midnightclips.media import MediaServer
 from midnightclips.presets import KEYS as PRESET_KEYS, VIDEO_KEYS, Presets
 from midnightclips.sounds import EVENTS as SOUND_EVENTS, SoundBank
 from midnightclips.toast import Toast
-from midnightclips import activity, marks, storage
+from midnightclips import activity, config, marks, storage
 from midnightclips import syv
 from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
@@ -222,6 +222,7 @@ class App:
         self.bind_hotkeys()
         self.toast.start()
         self.start_tray()
+        self.updater.confirm_started()
         if not self.ffmpeg:
             self.recorder.state = "error"
             self.recorder.message = "Не найден ffmpeg.exe — положите его рядом с программой."
@@ -234,6 +235,8 @@ class App:
         threading.Thread(target=self.syv_mic_loop, daemon=True, name="syv-mic").start()
         threading.Thread(target=self.activity_loop, daemon=True, name="activity").start()
         self.presence.start()
+        if self.cfg.state != config.OK:
+            threading.Thread(target=self.on_settings_trouble, args=(self.cfg.state,), daemon=True).start()
         threading.Thread(target=self.presence_app_from_bot, daemon=True, name="presence-app").start()
 
     def presence_app_from_bot(self):
@@ -389,6 +392,22 @@ class App:
             return
         if count:
             self.push("cleaned", {"count": count, "bytes": freed})
+
+    def on_settings_trouble(self, state):
+        """Файл настроек при запуске не прочитался — сказать, что с ними стало."""
+        if state == config.RESTORED:
+            title, text = "Настройки восстановлены", "Файл настроек был повреждён — всё взято из запасной копии."
+        elif state == config.LOST:
+            title = "Настройки сброшены"
+            text = "Файл настроек и его копия повреждены. Проверьте папку клипов, клавиши и каналы Discord."
+        else:
+            title = "Настройки сейчас недоступны"
+            text = "Файл настроек занят другой программой, пока работают стандартные. Перезапустите MidnightClips."
+        self.recorder._log("настройки: %s. %s" % (title, text))
+        if self.cfg["toast"]:
+            self.toast.show(title, text)
+        time.sleep(3)   # окно только открылось — дать ему загрузиться
+        self.push("warning", {"text": title + ". " + text})
 
     def on_marks_trouble(self, state):
         """Файл с избранным и тегами не прочитался — сказать, что с ним стало."""
