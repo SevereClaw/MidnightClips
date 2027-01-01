@@ -66,9 +66,20 @@
         <h1>Клипы</h1>
         <div class="head-tools">
           <input type="search" id="search" placeholder="Название, тег или друг" aria-label="Найти клип">
+          <button class="mini mini-quiet" id="btnTrash" title="Удалённые клипы: их можно вернуть вместе с избранным, тегами и отметками" hidden>Корзина</button>
           <button class="mini" id="btnFolder">Открыть папку</button>
         </div>
       </header>
+      <div class="trash" id="trash" hidden>
+        <div class="trash-head">
+          <button class="mini" id="trashBack">← К клипам</button>
+          <span id="trashNote"></span>
+          <button class="mini mini-quiet" id="trashAll">Вернуть все</button>
+          <button class="mini mini-strong" id="trashEmpty">Очистить корзину</button>
+        </div>
+        <div class="grid" id="trashGrid"></div>
+        <div class="empty" id="trashNone" hidden><h2>В корзине пусто</h2><p>Удалённые клипы попадают сюда, и их можно вернуть.</p></div>
+      </div>
       <div class="chips" id="chips"></div>
       <div class="grid" id="grid"></div>
       <div class="empty" id="empty" hidden>
@@ -133,7 +144,8 @@
         <div class="mv-placeholder" id="mvPlaceholder">Перетащите сюда клипы снизу или видео из Проводника</div>
       </div>
       <div class="job" id="mvJob" hidden><span id="mvJobText"></span><div class="job-bar"><i id="mvJobFill"></i></div><button class="mini" id="mvCancel">Отменить</button></div>
-      <div class="mv-bin-head"><h2>Клипы</h2><small>Перетащите на дорожку — или «+», чтобы добавить в конец. Куски в окне клипа: «＋ В монтаж»</small></div>
+      <div class="mv-bin-head"><h2>Клипы</h2><small>Перетащите на дорожку — или «+», чтобы добавить в конец. Куски в окне клипа: «＋ В монтаж»</small>
+        <button class="mini mini-strong" id="mvBest" title="Собрать черновик из последнего вечера: отметки, громкие места (крики, смех) и концы клипов. До трёх минут, дальше — подрежьте сами">Лучшие моменты вечера</button></div>
       <div class="mv-bin" id="mvBin"></div>
     </section>
 
@@ -397,6 +409,12 @@
           <div class="job"><span id="moveText">Переношу клипы…</span><div class="job-bar"><i id="moveFill"></i></div>
           <button class="mini" id="btnMoveCancel">Остановить</button></div></div>
         <label class="row"><span>Отдельная папка для каждой игры</span><input type="checkbox" data-key="folder_per_game"></label>
+        <label class="row" data-find="корзина удалённые вернуть восстановить"><span>Хранить удалённые клипы
+          <small>Столько они лежат в «Корзине» на странице «Клипы», и их можно вернуть с избранным, тегами и отметками. Потом удаляются насовсем. Если свободно меньше 10 ГБ — раньше, начиная со старых (но не за первые сутки)</small></span>
+          <select data-key="trash_days" data-type="int">
+            <option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option><option value="90">90 дней</option>
+            <option value="0">Не хранить — сразу в корзину Windows</option>
+          </select></label>
         <label class="row" data-find="автоочистка"><span>Удалять старые клипы
           <small>Избранное не удаляется. Клипы уходят в корзину</small></span>
           <select data-cleanup="cleanup_days">
@@ -446,6 +464,7 @@
   <button class="mini" id="selFav">В избранное</button>
   <button class="mini mini-discord" id="selSend" title="Отправить выбранные клипы в Discord — по очереди, в фоне">В Discord</button>
   <button class="mini" id="selJoin" title="Склеить выбранные клипы в один ролик (по порядку записи) — сначала их можно подрезать">Склеить</button>
+  <button class="mini" id="selBest" title="Собрать черновик монтажа из отметок и громких мест выбранных клипов">Лучшие моменты</button>
   <button class="mini" id="selAll">Выбрать все</button>
   <button class="mini mini-quiet" id="selCancel">Отменить</button>
 </div>

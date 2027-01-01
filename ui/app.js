@@ -12,7 +12,7 @@ const demo = {
     clips_dir: "", clips_dir_resolved: "C:\\Users\\you\\Videos\\MidnightClips", buffer_enabled: true,
     buffer_seconds: 60, fps: 60, height: 0, bitrate_mbps: 12, monitor: 0, encoder: "auto", capture: "auto",
     audio: true, mic: "", audio_offset_ms: 0, hotkey_clip: "Alt+F10", hotkey_record: "Alt+F9", hotkey_overlay: "Alt+Z", hotkey_marker: "Alt+F6", hotkey_clip_a: "Alt+F8", clip_a_seconds: 30, hotkey_clip_b: "Alt+F7", clip_b_seconds: 15, hotkey_clip_after: "Alt+F11", clip_after_seconds: 15,
-    folder_per_game: true, sound: true, toast: true, autostart: false, auto_update: true, discord_webhook: "https://discord.com/api/webhooks/1/demo", discord_channels: '[{"name": "клипы", "url": "https://discord.com/api/webhooks/1/demo"}, {"name": "мемы", "url": "https://discord.com/api/webhooks/2/demo"}]', discord_channel: "", discord_limit_mb: 10, discord_presence: true, presence_note: "показывается", cloud_mode: "big", cloud_service: "", cloud_endpoint: "https://0123abcd.r2.cloudflarestorage.com", cloud_bucket: "clips", cloud_key_id: "a1b2c3d4e5", cloud_secret: "demo-secret", cloud_region: "", cloud_public_url: "https://pub-demo.r2.dev", cleanup_days: 0, cleanup_gb: 0, capture_target: "game", window_exe: "p3r.exe", app_volumes: '{"discord.exe": {"on": true, "vol": 60}}', audio_mode: "apps", mic_on: true, separate_tracks: true, mic: "Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)", clean_voice: true, syv_mic_device: "Микрофон (Fifine K669)", game_include: "", game_exclude: "", cursor: true, preset_record: "Высокое качество", buffer_storage: "auto", rec_volume_system: 60, rec_volume_mic: 100, indicator: true, indicator_corner: "tl", sound_volume: 100, sound_saved: "C:\\Sounds\\velvet.mp3", sound_rec_on: "", sound_rec_off: "", sound_error: "",
+    folder_per_game: true, sound: true, toast: true, autostart: false, auto_update: true, discord_webhook: "https://discord.com/api/webhooks/1/demo", discord_channels: '[{"name": "клипы", "url": "https://discord.com/api/webhooks/1/demo"}, {"name": "мемы", "url": "https://discord.com/api/webhooks/2/demo"}]', discord_channel: "", discord_limit_mb: 10, discord_presence: true, presence_note: "показывается", cloud_mode: "big", cloud_service: "", cloud_endpoint: "https://0123abcd.r2.cloudflarestorage.com", cloud_bucket: "clips", cloud_key_id: "a1b2c3d4e5", cloud_secret: "demo-secret", cloud_region: "", cloud_public_url: "https://pub-demo.r2.dev", cleanup_days: 0, cleanup_gb: 0, trash_days: 30, capture_target: "game", window_exe: "p3r.exe", app_volumes: '{"discord.exe": {"on": true, "vol": 60}}', audio_mode: "apps", mic_on: true, separate_tracks: true, mic: "Voicemeeter Out B2 (VB-Audio Voicemeeter VAIO)", clean_voice: true, syv_mic_device: "Микрофон (Fifine K669)", game_include: "", game_exclude: "", cursor: true, preset_record: "Высокое качество", buffer_storage: "auto", rec_volume_system: 60, rec_volume_mic: 100, indicator: true, indicator_corner: "tl", sound_volume: 100, sound_saved: "C:\\Sounds\\velvet.mp3", sound_rec_on: "", sound_rec_off: "", sound_error: "",
   },
   clips: [
     ["P3R 2026-11-12 21-40-03", "P3R", 60, 88e6, 0], ["P3R 2026-11-12 21-12-47", "P3R", 60, 91e6, 0],
@@ -27,6 +27,7 @@ const demo = {
     title: i === 7 ? "Dying Light 2 2026-11-07 22-10-05" : "", game_title: i === 7 ? "Dying Light 2" : "",
     voices_off: i === 0 ? ["Вася"] : [], voices_vol: i === 0 ? { "Петя": 0.4 } : {}, tags: [["босс"], [], [], ["эйс", "смешное"], ["эйс"], [], [], []][i] })),
 };
+demo.trash = [];
 const demoApi = {
   get_state: async () => ({ state: "on", message: "", encoder: "NVIDIA NVENC", capture: "Desktop Duplication", audio_note: "", window_active: true, buffer_in_memory: true, buffer_mb: 99, fps_real: 59.8, fps_target: 60, slow: false, fallback: false, recording: !!demo.rec, hotkeys: { clip: true, record: true }, version: "демо", update: { status: "ready", latest: "0.1.7", current: "0.1.5", message: "" } }),
   get_settings: async () => Object.assign(demo.settings, { clips_free: 412e9, moving: false }),
@@ -66,7 +67,7 @@ const demoApi = {
   save_clip: async () => { setTimeout(() => window.onBackendEvent("saving", {}), 50); setTimeout(() => window.onBackendEvent("saved", { kind: "clip", path: "Клип.mp4" }), 900); },
   toggle_record: async () => { demo.rec = !demo.rec; window.onBackendEvent("state", { state: "on", encoder: "NVIDIA NVENC", capture: "Desktop Duplication", recording: demo.rec, recording_since: Date.now() / 1000 }); },
   rename_clip: async (p, n) => { Object.assign(demo.clips.find((c) => c.path === p), { name: n, title: "" }); return p; },
-  delete_clip: async (p) => { demo.clips = demo.clips.filter((c) => c.path !== p); return true; },
+  delete_clip: async (p) => (await demoApi.delete_clips([p])) === 1,
   copy_clip: async () => true,
   pick_sound: async () => demo.settings,
   get_presets: async () => demo.presets,
@@ -74,7 +75,29 @@ const demoApi = {
   list_audio_apps: async () => ["chrome.exe", "discord.exe", "p3r.exe", "spotify.exe"],
   save_preset: async (name) => { demo.presets.push({ name, builtin: false, height: demo.settings.height, fps: demo.settings.fps, bitrate_mbps: demo.settings.bitrate_mbps, buffer_seconds: demo.settings.buffer_seconds }); return ""; },
   delete_preset: async (name) => { demo.presets = demo.presets.filter((p) => p.name !== name); return true; },
-  delete_clips: async (paths) => { demo.clips = demo.clips.filter((c) => !paths.includes(c.path)); return paths.length; },
+  delete_clips: async (paths) => {
+    demo.clips.filter((c) => paths.includes(c.path)).forEach((c) => demo.trash.unshift({ id: c.path, path: c.path, name: c.name, title: c.title || c.name, size: c.size,
+      mtime: c.mtime, deleted: Date.now() / 1000, left: 30, favorite: c.favorite, tags: c.tags, markers: c.markers.length, game_title: c.game_title, clip: c }));
+    demo.clips = demo.clips.filter((c) => !paths.includes(c.path));
+    return paths.length;
+  },
+  list_trash: async () => demo.trash,
+  trash_summary: async () => ({ count: demo.trash.length, bytes: demo.trash.reduce((sum, t) => sum + t.size, 0) }),
+  restore_clips: async (ids) => {
+    demo.trash.filter((t) => ids.includes(t.id)).forEach((t) => demo.clips.push(t.clip));
+    demo.clips.sort((x, y) => y.mtime - x.mtime);
+    demo.trash = demo.trash.filter((t) => !ids.includes(t.id));
+    return ids.length;
+  },
+  empty_trash: async (ids) => {
+    const gone = demo.trash.filter((t) => !ids || ids.includes(t.id));
+    demo.trash = demo.trash.filter((t) => !gone.includes(t));
+    return { count: gone.length, bytes: gone.reduce((sum, t) => sum + t.size, 0) };
+  },
+  best_moments: async (paths) => {
+    const from = demo.clips.filter((c) => (paths ? paths.includes(c.path) : true) && c.duration).slice(0, 5).reverse();
+    return { pieces: from.map((c) => ({ path: c.path, name: c.name, a: Math.max(0, c.duration - 14), b: c.duration })), clips: from.length, from: from.length ? from[0].mtime : 0 };
+  },
   set_favorites: async (paths, v) => { demo.clips.forEach((c) => { if (paths.includes(c.path)) c.favorite = v; }); return paths.length; },
   set_tags: async (p, tags) => { demo.clips.find((c) => c.path === p).tags = tags; return true; },
   set_label: async (p, text) => { demo.clips.find((c) => c.path === p).label = text; return true; },
@@ -297,6 +320,8 @@ window.onBackendEvent = (kind, data) => {
     flash("Автоочистка: в корзину ушло клипов — " + data.count + " (" + fmtSize(data.bytes) + ")");
     loadClips();
   }
+  else if (kind === "trash") loadTrash();
+  else if (kind === "moments") { if (data.total > 1) $("mvBest").textContent = "Ищу… " + (data.done + 1) + " из " + data.total; }
   else if (kind === "job_done") routeJob(data, true);
   else if (kind === "files_dropped") mvFilesDropped(data.items || []);
   else if (kind === "open_clip") {   // «Открыть в программе» из галереи меню поверх игры
@@ -594,8 +619,10 @@ function renderClips() {
         else flash("Не удалось переименовать: такое имя уже есть или в нём недопустимые знаки", true);
       } },
       { label: "Удалить…", cls: "is-danger", run: async () => {
-        const ok = await ask({ title: "Удалить клип?", text: "«" + prettyName(clipName(clip)) + "» отправится в корзину.", okLabel: "Удалить" });
-        if (ok && (await api.delete_clip(clip.path))) loadClips();
+        const ok = await ask({ title: "Удалить клип?", text: "«" + prettyName(clipName(clip)) + "» отправится в корзину" + trashTerm() + ".", okLabel: "Удалить" });
+        if (!ok) return;
+        if (await api.delete_clip(clip.path)) loadClips();
+        else flash("Не удалось удалить: файл занят другой программой", true);
       } },
     ];
     const actions = document.createElement("div");
@@ -679,7 +706,7 @@ async function deletePicked() {
   const paths = [...picked];
   if (!paths.length) return;
   const size = clips.filter((c) => picked.has(c.path)).reduce((sum, c) => sum + c.size, 0);
-  const ok = await ask({ title: "Удалить выбранные клипы?", text: "В корзину отправится клипов: " + paths.length + " (" + fmtSize(size) + ").", okLabel: "Удалить" });
+  const ok = await ask({ title: "Удалить выбранные клипы?", text: "В корзину отправится клипов: " + paths.length + " (" + fmtSize(size) + ")" + trashTerm() + ".", okLabel: "Удалить" });
   if (!ok) return;
   const count = await api.delete_clips(paths);
   flash("Удалено клипов: " + count, count !== paths.length);
@@ -692,6 +719,7 @@ $("selSend").onclick = async () => { if (await sendWhole([...picked], $("selSend
 document.addEventListener("keydown", (e) => {
   const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
   if (!$("view-clips").classList.contains("is-active") || !$("editor").hidden || !$("modal").hidden || typing) return;
+  if (trashOpen) { if (e.key === "Escape") openTrash(false); return; }   // клипы сейчас не видно — и выделять их нельзя
   if (e.key === "Escape" && picked.size) clearPicked();
   else if (e.key === "Delete" && picked.size) deletePicked();
   else if ((e.ctrlKey || e.metaKey) && e.code === "KeyA" && shownClips.length) {
@@ -718,7 +746,7 @@ document.addEventListener("keydown", (e) => {
     syncPicked();
   }
   view.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || e.target.closest("button, input, select, a, .view-head")) return;
+    if (e.button !== 0 || trashOpen || e.target.closest("button, input, select, a, .view-head")) return;
     if (e.clientX > view.getBoundingClientRect().right - 14) return;   // полоса прокрутки
     start = { x: e.clientX, y: e.clientY };
     base = e.ctrlKey || e.shiftKey ? new Set(picked) : new Set();
@@ -747,8 +775,95 @@ async function loadClips() {
   renderChips();
   renderClips();
   renderSpace();
+  loadTrash();
   if ($("view-montage").classList.contains("is-active")) mvRenderBin();
 }
+
+// ---------------------------------------------------------------- корзина
+let trashOpen = false;
+function trashTerm() {   // «…на 30 дней» — в вопросах перед удалением
+  const days = settings.trash_days;
+  return days ? ", оттуда его можно вернуть " + days + " " + plural(days, "день", "дня", "дней") : " Windows";
+}
+async function loadTrash() {
+  const sum = (await api.trash_summary()) || { count: 0, bytes: 0 };
+  $("btnTrash").hidden = !sum.count && !trashOpen;
+  $("btnTrash").textContent = "Корзина" + (sum.count ? " · " + sum.count : "");
+  if (trashOpen) renderTrash((await api.list_trash()) || [], sum);
+}
+function openTrash(on) {
+  trashOpen = on;
+  clearPicked();
+  $("trash").hidden = !on;
+  ["chips", "grid", "search", "btnFolder"].forEach((id) => { $(id).hidden = on; });
+  $("btnTrash").classList.toggle("is-open", on);
+  $("empty").hidden = on || clips.length > 0;
+  loadTrash();
+}
+function renderTrash(items, sum) {
+  const grid = $("trashGrid");
+  grid.innerHTML = "";
+  $("trashNone").hidden = items.length > 0;
+  $("trashAll").hidden = $("trashEmpty").hidden = !items.length;
+  $("trashNote").textContent = items.length ? sum.count + " " + plural(sum.count, "клип", "клипа", "клипов") + ", " + fmtSize(sum.bytes) : "";
+  items.forEach((item) => {
+    const card = document.createElement("article");
+    card.className = "card card-trash";
+    const thumb = document.createElement("div");
+    thumb.className = "thumb";
+    thumb.dataset.path = item.path;
+    thumb.innerHTML = '<span class="badge badge-time" hidden></span>';
+    thumbObserver.observe(thumb);
+    const name = document.createElement("div");
+    name.className = "card-name";
+    name.textContent = prettyName(item.title || item.name);
+    name.title = "Файл: " + item.name;
+    const meta = document.createElement("div");
+    meta.className = "card-meta";
+    const left = document.createElement("span");
+    left.textContent = "ещё " + item.left + " " + plural(item.left, "день", "дня", "дней");
+    left.title = "Удалён: " + fmtDate(item.deleted);
+    const size = document.createElement("span");
+    size.textContent = fmtSize(item.size);
+    meta.append(left, size);
+    const kept = document.createElement("div");   // что вернётся вместе с клипом
+    kept.className = "card-tags";
+    const keeps = (item.favorite ? ["★ избранное"] : []).concat((item.tags || []).map((t) => "#" + t), item.markers ? ["⚑ " + item.markers] : []);
+    keeps.forEach((text) => { const el = document.createElement("span"); el.className = "tag"; el.textContent = text; kept.appendChild(el); });
+    const actions = document.createElement("div");
+    actions.className = "card-actions";
+    const action = (label, fn) => {
+      const b = document.createElement("button");
+      b.className = "link"; b.textContent = label; b.onclick = fn;
+      actions.appendChild(b);
+    };
+    action("Вернуть", () => restoreTrash([item.id]));
+    action("Удалить насовсем", async () => {
+      if (await ask({ title: "Удалить насовсем?", text: "«" + prettyName(item.title || item.name) + "» уже нельзя будет вернуть.", okLabel: "Удалить" })) dropTrash([item.id], 1);
+    });
+    card.append(thumb, name, meta, kept, actions);
+    grid.appendChild(card);
+  });
+}
+async function restoreTrash(ids) {
+  const count = await api.restore_clips(ids);
+  flash(count ? (count === 1 ? "Клип вернулся на место" : "Вернулось клипов: " + count) : "Не удалось вернуть клип", count !== ids.length);
+  loadClips();
+}
+async function dropTrash(ids, wanted) {
+  const res = await api.empty_trash(ids);
+  flash("Удалено насовсем: " + res.count + " (" + fmtSize(res.bytes) + ")" + (res.count < wanted ? ". Остальные файлы заняты — попробуйте позже" : ""), res.count < wanted);
+  loadTrash();
+}
+$("btnTrash").onclick = () => openTrash(!trashOpen);
+$("trashBack").onclick = () => openTrash(false);
+$("trashAll").onclick = async () => restoreTrash(((await api.list_trash()) || []).map((t) => t.id));
+$("trashEmpty").onclick = async () => {
+  const items = (await api.list_trash()) || [];   // только то, что показали: удалённое позже не заденет
+  const size = items.reduce((sum, t) => sum + t.size, 0);
+  if (await ask({ title: "Очистить корзину?", text: "Удалятся насовсем: " + items.length + " " + plural(items.length, "клип", "клипа", "клипов") + " (" + fmtSize(size) + "). Вернуть их будет нельзя.", okLabel: "Очистить" }))
+    dropTrash(items.map((t) => t.id), items.length);
+};
 
 // ---------------------------------------------------------------- место по играм (Настройки → Файлы)
 const SPACE_ROWS = 12;
@@ -2854,6 +2969,35 @@ $("selJoin").onclick = () => {
   openView("montage");
   flash("Клипы на дорожке монтажа: подрежьте их и нажмите «Склеить в один ролик»");
 };
+// Черновик из лучших моментов: что взять, решает midnightclips/moments.py
+async function bestMoments(paths) {
+  const btn = $("mvBest"), label = "Лучшие моменты вечера";
+  if (btn.disabled) return;
+  openView("montage");
+  if (montage.length) {
+    const ok = await ask({ title: "Собрать новый черновик?", text: "На дорожке уже есть куски (" + montage.length + "). Черновик их заменит; вернуть — Ctrl+Z.", okLabel: "Заменить" });
+    if (!ok) return;
+  }
+  btn.disabled = true;
+  btn.textContent = "Ищу…";
+  let res = null;
+  try { res = await api.best_moments(paths || null); } finally { btn.disabled = false; btn.textContent = label; }
+  if (!res || !res.pieces.length) {
+    flash(!res || !res.clips ? "Клипов пока нет — собирать не из чего" : "Отметок и громких мест не нашлось (просмотрено клипов: " + res.clips + ")", true);
+    return;
+  }
+  mvRemember();
+  mvVideo.pause();
+  mvT = 0; mvCur = -1; mvPath = null;
+  montage = res.pieces.map((p) => ({ path: p.path, name: p.name, a: p.a, b: p.b, tracks: null }));
+  mvSel = 0;
+  mvChanged();
+  const used = new Set(res.pieces.map((p) => p.path)).size;
+  flash("Черновик: " + montage.length + " " + plural(montage.length, "кусок", "куска", "кусков") + " из " + used + " " + plural(used, "клипа", "клипов", "клипов")
+    + ", " + fmtDuration(mvTotal()) + (paths ? "" : " — вечер " + fmtDate(res.from)));
+}
+$("mvBest").onclick = () => bestMoments(null);
+$("selBest").onclick = () => { const paths = [...picked]; clearPicked(); bestMoments(paths); };
 async function loadMontage() {   // монтаж сохраняется между запусками
   const saved = await api.get_montage();
   if (!saved || !Array.isArray(saved.pieces)) return;
@@ -3470,6 +3614,7 @@ document.querySelectorAll(".nav-item").forEach((item) => {
   item.onclick = () => {
     document.querySelectorAll(".nav-item").forEach((n) => n.classList.toggle("is-active", n === item));
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === "view-" + item.dataset.view));
+    if (trashOpen) openTrash(false);
     if (item.dataset.view === "clips") loadClips();
     if (item.dataset.view === "montage") { mvRenderBin(); requestAnimationFrame(mvRender); } else mvVideo.pause();
     if (item.dataset.view === "settings") { renderDrives(); renderSyv(); }   // флешку могли вставить, панель — запустить

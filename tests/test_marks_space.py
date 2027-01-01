@@ -127,6 +127,7 @@ def space():
         cfg = {"toast": False}
         recorder = r
         said = []
+        trash_note = staticmethod(lambda: "")
         watch_space = program.App.watch_space
 
         def warn_space(self, title, _text):

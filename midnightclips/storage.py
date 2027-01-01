@@ -7,6 +7,7 @@ import time
 from . import APP_NAME, marks
 
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
+TRASH_DIR = ".midnightclips-trash"   # корзина программы в папке клипов (см. trash.py)
 CHUNK = 8 * 1024 * 1024
 
 
@@ -49,11 +50,12 @@ def inside(child, parent):
 
 
 def clip_files(root, skip=None):
-    """Все клипы в папке (с подпапками игр). skip — подпапка, которую не трогать (новая папка внутри старой)."""
+    """Все клипы в папке (с подпапками игр), кроме корзины. skip — подпапка, которую не трогать (новая папка внутри старой)."""
     out = []
     if not os.path.isdir(root):
         return out
     for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d != TRASH_DIR]
         if skip:
             dirs[:] = [d for d in dirs if not same(os.path.join(folder, d), skip)]
         for name in files:
@@ -130,6 +132,9 @@ class Mover:
         try:
             skip = new_root if inside(new_root, old_root) else None
             files = clip_files(old_root, skip)
+            binned = clip_files(os.path.join(old_root, TRASH_DIR))   # корзина переезжает вместе с клипами
+            files += binned
+            binned = {path for path, _size in binned}
             total = sum(size for _p, size in files) or 1
             need = sum(size for _p, size in files)
             free = free_space(new_root)
@@ -160,6 +165,15 @@ class Mover:
                 progress(0)
                 try:
                     os.makedirs(os.path.dirname(target), exist_ok=True)
+                    if path in binned:   # карточка клипа (прежнее место и пометки) — раньше самого клипа
+                        card = os.path.join(os.path.dirname(path), "info.json")
+                        if os.path.isfile(card):
+                            shutil.copy2(card, os.path.dirname(target))
+                        self._move_one(path, target, size, progress)
+                        if not os.path.exists(path):
+                            shutil.rmtree(os.path.dirname(path), ignore_errors=True)
+                        done += size
+                        continue
                     self._move_one(path, target, size, progress)
                     moved += 1
                     new_rel = os.path.relpath(target, new_root)

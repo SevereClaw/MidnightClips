@@ -11,12 +11,14 @@ import time
 
 from . import marks as marks_file
 from .games import nice_clip_name, nice_game
+from .storage import TRASH_DIR
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
 # что ещё хранится о клипе: отметки, фразы друзей, игра на экране («game») или рабочий стол («desk»),
-# что смотрели в браузере или плеере («show»), кто был в Discord, своя подпись на превью («label»)
-EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "show", "people", "label")
+# что смотрели в браузере или плеере («show»), кто был в Discord, своя подпись на превью («label»),
+# когда клип вернули из корзины («restored»)
+EXTRA_MARKS = ("markers", "voices", "voices_off", "voices_vol", "game", "desk", "show", "people", "label", "restored")
 
 
 class Library:
@@ -57,7 +59,7 @@ class Library:
     def _save_marks(self):
         return self._marks_dir is not None and marks_file.write(self._marks_dir, self._marks)
 
-    def _rel(self, path):
+    def rel(self, path):
         return os.path.relpath(os.path.realpath(path), os.path.realpath(self.cfg.clips_dir())).replace(os.sep, "/")
 
     def _set_mark(self, path, **values):
@@ -67,16 +69,16 @@ class Library:
             marks = self._load_marks()
             if self._marks_dir is None:
                 return False
-            entry = dict(marks.get(self._rel(path), {}))
+            entry = dict(marks.get(self.rel(path), {}))
             entry.update(values)
             if any(entry.get(k) for k in ("fav", "tags") + EXTRA_MARKS):
                 clean = {"fav": bool(entry.get("fav")), "tags": entry.get("tags") or []}
                 for key in EXTRA_MARKS:
                     if entry.get(key):
                         clean[key] = entry[key]
-                marks[self._rel(path)] = clean
+                marks[self.rel(path)] = clean
             else:
-                marks.pop(self._rel(path), None)
+                marks.pop(self.rel(path), None)
             return self._save_marks()
 
     def set_favorite(self, path, value):
@@ -154,20 +156,24 @@ class Library:
 
     def marks_of(self, path):
         with self._lock:
-            return dict(self._load_marks().get(self._rel(path), {})) if self.inside(path) else {}
+            return dict(self._load_marks().get(self.rel(path), {})) if self.inside(path) else {}
+
+    def put_marks(self, path, mark):
+        """Вернуть клипу все пометки сразу (из корзины)."""
+        return self._set_mark(path, **{k: v for k, v in mark.items() if k in ("fav", "tags") + EXTRA_MARKS})
 
     def forget(self, path):
         """Клип удалён — убрать его пометки."""
         with self._lock:
-            if self._load_marks().pop(self._rel(path), None) is not None:
+            if self._load_marks().pop(self.rel(path), None) is not None:
                 self._save_marks()
 
     def _move_mark(self, old, new):
         with self._lock:
             marks = self._load_marks()
-            entry = marks.pop(self._rel(old), None)
+            entry = marks.pop(self.rel(old), None)
             if entry is not None:
-                marks[self._rel(new)] = entry
+                marks[self.rel(new)] = entry
                 self._save_marks()
 
     # -------------------------------------------------------- автоочистка
@@ -177,14 +183,14 @@ class Library:
         now = now or time.time()
         clips = self.list()
         doomed = []
-        candidates = [c for c in clips if not c["favorite"] and now - c["mtime"] > 600]
+        candidates = [c for c in clips if not c["favorite"] and now - c["since"] > 600]
         if days > 0:
-            doomed = [c for c in candidates if now - c["mtime"] > days * 86400]
+            doomed = [c for c in candidates if now - c["since"] > days * 86400]
         if gigabytes > 0:
             total = sum(c["size"] for c in clips) - sum(c["size"] for c in doomed)
             limit = gigabytes * 1024 ** 3
             gone = {c["path"] for c in doomed}
-            for clip in sorted(candidates, key=lambda c: c["mtime"]):   # от самых старых
+            for clip in sorted(candidates, key=lambda c: c["since"]):   # от самых старых
                 if total <= limit:
                     break
                 if clip["path"] not in gone:
@@ -203,16 +209,9 @@ class Library:
             return 0, 0
         count = freed = 0
         for clip in self.cleanup_plan(days, gigabytes):
-            if self.inside(clip["path"]) and delete(clip["path"]):
+            if self.inside(clip["path"]) and delete(clip["path"]):   # пометки и пустую папку убирает Trash.put
                 count += 1
                 freed += clip["size"]
-                self.forget(clip["path"])
-                folder = os.path.dirname(clip["path"])
-                try:
-                    if self.inside(folder) and not os.listdir(folder):
-                        os.rmdir(folder)
-                except OSError:
-                    pass
         return count, freed
 
     def inside(self, path):
@@ -234,7 +233,8 @@ class Library:
         with self._lock:
             marks = dict(self._load_marks())
         real_root = os.path.realpath(root)
-        for folder, _dirs, files in os.walk(root):
+        for folder, dirs, files in os.walk(root):
+            dirs[:] = [d for d in dirs if d != TRASH_DIR]
             for name in files:
                 if not name.lower().endswith(VIDEO_EXT):
                     continue
@@ -265,6 +265,7 @@ class Library:
                     "game_title": nice_game("" if rel == "." else rel.split(os.sep)[0]),
                     "size": stat.st_size,
                     "mtime": stat.st_mtime,
+                    "since": max(stat.st_mtime, mark.get("restored") or 0),   # от этого дня автоочистка считает возраст
                     "duration": self._meta.get(key, {}).get("duration"),
                     "recording": name.startswith("Запись") or " запись " in name,
                 })

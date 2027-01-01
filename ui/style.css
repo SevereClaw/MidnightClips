@@ -265,6 +265,11 @@ select { padding-right: 6px; max-width: 320px; }
 .mini:hover { background: var(--orange); color: var(--black); }
 .mini-strong { background: var(--red); }
 
+.trash-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 8px 26px 2px; }
+.trash-head span { font-weight: 700; margin-right: auto; }
+.card-trash .thumb { filter: grayscale(.75); cursor: default; }
+.card-trash:hover .thumb { filter: none; }
+.card-trash .tag:hover { background: var(--black); color: var(--yellow); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 20px; }
 .chip {
   border: 3px solid var(--black); background: transparent; padding: 3px 14px; font-weight: 700;
@@ -327,7 +332,7 @@ select { padding-right: 6px; max-width: 320px; }
 .select-bar {
   position: fixed; left: calc(var(--rail) + 6px); bottom: 70px; z-index: 16;
   background: var(--black); color: var(--white); padding: 10px 16px 10px 22px;
-  display: flex; align-items: center; gap: 12px; border-left: 8px solid var(--yellow);
+  display: flex; flex-wrap: wrap; max-width: calc(100vw - var(--rail) - 30px); align-items: center; gap: 12px; border-left: 8px solid var(--yellow);
   box-shadow: 6px 6px 0 var(--orange);
 }
 .select-bar strong { margin-right: 6px; }
@@ -637,6 +642,7 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .mv-playhead i { position: absolute; left: -9px; top: 2px; border-style: solid; border-width: 12px 9px 0 9px; border-color: var(--white) transparent transparent transparent; }
 .mv-placeholder { position: absolute; left: 0; right: 0; top: 24px; height: 74px; display: flex; align-items: center; justify-content: center; color: #bbb; font-weight: 700; border: 3px dashed #555; pointer-events: none; }
 .mv-bin-head { display: flex; align-items: baseline; gap: 14px; margin-top: 6px; }
+.mv-bin-head .mini { margin-left: auto; flex: none; }
 .mv-bin-head h2 { font-family: var(--display); font-style: italic; font-size: 22px; margin: 0; }
 .mv-bin-head small { color: #4d4400; }
 .mv-bin { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; padding-bottom: 20px; }

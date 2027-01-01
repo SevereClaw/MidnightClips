@@ -16,7 +16,8 @@ from midnightclips.media import MediaServer
 from midnightclips.presets import KEYS as PRESET_KEYS, VIDEO_KEYS, Presets
 from midnightclips.sounds import EVENTS as SOUND_EVENTS, SoundBank
 from midnightclips.toast import Toast
-from midnightclips import activity, config, marks, storage
+from midnightclips.trash import Trash
+from midnightclips import activity, config, marks, moments, storage
 from midnightclips import syv
 from midnightclips import discord_bot
 from midnightclips import tools as clip_tools
@@ -87,6 +88,7 @@ class App:
         self.toast.on_log = lambda text: self.recorder._log(text) if getattr(self, "recorder", None) else None
         self.library = Library(self.cfg, self.ffmpeg, cache_dir())
         self.library.on_marks_trouble = self.on_marks_trouble
+        self.trash = Trash(self.library, winutil.recycle)   # удалённые клипы: можно вернуть с пометками
         self.sounds = SoundBank(self.cfg, self.ffmpeg, os.path.join(self.res, "assets"), cache_dir())
         # видео не из папки клипов, которые пользователь сам перетащил или выбрал для монтажа
         self.external = set()
@@ -387,11 +389,22 @@ class App:
 
     def run_cleanup(self):
         try:
-            count, freed = self.library.cleanup(winutil.recycle)
+            count, freed = self.library.cleanup(self.trash.put)
+        except Exception:
+            return
+        finally:
+            self.expire_trash()
+        if count:
+            self.push("cleaned", {"count": count, "bytes": freed})
+
+    def expire_trash(self):
+        """Убрать из корзины программы то, что пролежало свой срок (или раньше, если на диске тесно)."""
+        try:
+            count, _freed = self.trash.expire()
         except Exception:
             return
         if count:
-            self.push("cleaned", {"count": count, "bytes": freed})
+            self.push("trash", {})
 
     def on_settings_trouble(self, state):
         """Файл настроек при запуске не прочитался — сказать, что с ними стало."""
@@ -455,8 +468,17 @@ class App:
                             "Когда оно закончится, запись остановится и сохранится сама.")
         else:
             self.warn_space("Мало места на диске %s" % space["disk"],
-                            "Осталось %.1f ГБ — новые клипы скоро некуда будет сохранять." % max(0, space["left"] / 1024 ** 3))
+                            "Осталось %.1f ГБ — новые клипы скоро некуда будет сохранять.%s" % (
+                                max(0, space["left"] / 1024 ** 3), self.trash_note()))
         return about
+
+    def trash_note(self):
+        """Подсказка к «мало места»: удалённые клипы тоже его занимают."""
+        try:
+            size = self.trash.summary()["bytes"] / 1024 ** 3
+        except Exception:
+            return ""
+        return " В корзине программы %.1f ГБ — её можно очистить." % size if size >= 0.5 else ""
 
     def warn_space(self, title, text):
         self.sound("error")
@@ -1554,6 +1576,30 @@ class Api:
     def get_montage(self):
         return self._app.load_montage()
 
+    def best_moments(self, paths=None):
+        """Черновик монтажа из лучших моментов: из выбранных клипов или, если paths нет, из последнего вечера.
+        Возвращает {"pieces": [{path, name, a, b}], "clips": сколько просмотрено, "from": начало вечера}."""
+        app = self._app
+        if not app.ffmpeg:
+            return {"pieces": [], "clips": 0, "from": 0}
+        clips = app.library.list()
+        if paths is None:
+            clips = moments.evening(clips)
+        else:
+            wanted = {str(p) for p in paths}
+            clips = sorted((c for c in clips if c["path"] in wanted), key=lambda c: c["mtime"])
+
+        def duration(path):
+            return (self.clip_info(path) or {}).get("duration") or 0
+
+        def wave(path, count):
+            found = clip_tools.wave_peaks(app.ffmpeg, path, os.path.join(cache_dir(), "waves"), count)
+            return found["peaks"] if found else None
+
+        pieces = moments.collect(clips, duration, wave,
+                                 lambda done, total: app.push("moments", {"done": done, "total": total}))
+        return {"pieces": pieces, "clips": len(clips), "from": clips[0]["mtime"] if clips else 0}
+
     def save_montage(self, data):
         """Монтаж сохраняется между запусками программы: {"pieces", "opts"}."""
         clean = self._app.clean_montage(data, self._app.allowed)
@@ -1802,18 +1848,23 @@ class Api:
         return False
 
     def delete_clip(self, path):
-        if self._app.library.inside(path) and os.path.isfile(path):
-            ok = winutil.recycle(path)
-            if ok:
-                self._app.library.forget(path)
-            folder = os.path.dirname(path)
-            try:  # убрать опустевшую папку игры
-                if ok and self._app.library.inside(folder) and not os.listdir(folder):
-                    os.rmdir(folder)
-            except OSError:
-                pass
-            return ok
-        return False
+        return self._app.trash.put(path)
+
+    def list_trash(self):
+        """Удалённые клипы, которые ещё можно вернуть."""
+        return self._app.trash.list()
+
+    def trash_summary(self):
+        return self._app.trash.summary()
+
+    def restore_clips(self, idents):
+        """Вернуть клипы из корзины на прежнее место. Возвращает, сколько вернулось."""
+        return sum(1 for ident in list(idents or [])[:5000] if self._app.trash.restore(ident))
+
+    def empty_trash(self, idents=None):
+        """Удалить насовсем: выбранное или всё (None)."""
+        count, freed = self._app.trash.empty(None if idents is None else list(idents)[:5000])
+        return {"count": count, "bytes": freed}
 
     def set_favorite(self, path, value):
         return self._app.library.set_favorite(path, value)
