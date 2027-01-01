@@ -112,7 +112,7 @@ for i in range(32):
     c.create_rectangle(20 + i * 28, 330, 48 + i * 28, 520, fill=v, outline="")
 c.create_oval(60, 540, 400, 670, fill="#FFE100", outline="#E4002B", width=12)
 c.create_text(650, 600, text="MIDNIGHT CLIPS", fill="#FFFFFF", font=("Arial", 36, "bold"))
-root.after(60000, root.destroy); root.mainloop()
+root.after(120000, root.destroy); root.mainloop()
 """
 
 
@@ -175,12 +175,28 @@ def compare(name, ref, got, box=None, limit=3.0):
     assert ybad / n < (0.08 if scaled else 0.01), "слишком много резких расхождений: %s" % name
 
 
+def still_frame(before):
+    """Кадр без видеокарты, когда тестовая картинка уже на экране и не меняется. На занятом сервере окно открывается
+    дольше пары секунд, и тогда сравнивались бы два разных экрана. before — экран до открытия окна."""
+    def differs(a, b):
+        points = range(0, min(len(a[3]), len(b[3])), 4 * 97)
+        return sum(1 for i in points if a[3][i:i + 3] != b[3][i:i + 3]) / len(points)
+    last, deadline = before, time.time() + 40
+    while time.time() < deadline:
+        time.sleep(1)
+        now = dump("cpu", "--cpu")
+        if differs(now, before) > 0.2 and differs(now, last) < 0.002:
+            return now
+        last = now
+    raise AssertionError("тестовая картинка не появилась на экране")
+
+
 def gpu_checks():
     """Кадр, собранный на видеокарте (курсор, уменьшение, NV12), должен совпадать с обычным."""
+    before = dump("cpu", "--cpu")
     pattern = subprocess.Popen([sys.executable, "-c", PATTERN])
     try:
-        time.sleep(2.5)
-        ref = dump("cpu", "--cpu")
+        ref = still_frame(before)
         assert ref[2] == "bgra"
         compare("без уменьшения", ref, dump("gpu"))
         compare("уменьшение до 480", ref, dump("gpu480", "--height", "480"), limit=7.0)

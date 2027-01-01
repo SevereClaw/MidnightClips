@@ -356,9 +356,19 @@ def _number(value, low, high, default):
     return max(low, min(high, value)) if value == value else default
 
 
+# виды переходов монтажа — названия фильтра xfade; в просмотре их рисует mvPaint в ui/app.js
+TRANSITIONS = ("fade", "fadeblack", "fadewhite", "slideleft", "slideup", "wipeleft", "circleopen", "zoomin")
+JOINT_FADE = 0.6   # длина перехода, выбранного для одного стыка, если во всём ролике переходов нет
+
+
 def clean_piece_fx(p):
-    """Скорость и приближение куска монтажа из интерфейса — только то, что отличается от обычного."""
+    """Скорость, приближение и свой переход перед куском монтажа — только то, что отличается от обычного."""
     out = {}
+    if p.get("tr") == "none" or p.get("tr") in TRANSITIONS:   # переход на этом стыке, а не как во всём ролике
+        out["tr"] = p["tr"]
+        length = round(_number(p.get("td"), 0, 2, 0.0), 2)
+        if length and out["tr"] != "none":
+            out["td"] = length
     speed = round(_number(p.get("speed"), 0.25, 4, 1.0), 3)
     zoom = round(_number(p.get("zoom"), 1, 4, 1.0), 3)
     if speed != 1:
@@ -369,22 +379,25 @@ def clean_piece_fx(p):
 
 
 def clean_montage_opts(opts):
-    """Настройки всего ролика: {"fade": секунд перехода, "music": путь, "music_name", "music_vol": 0..1, "duck": bool}."""
+    """Настройки всего ролика: {"fade": секунд перехода, "kind": вид перехода, "music": путь, "music_name", "music_vol": 0..1, "duck": bool}."""
     opts = opts if isinstance(opts, dict) else {}
     music = str(opts.get("music") or "")
-    return {"fade": round(_number(opts.get("fade"), 0, 2, 0.0), 2), "music": music,
+    return {"fade": round(_number(opts.get("fade"), 0, 2, 0.0), 2),
+            "kind": opts.get("kind") if opts.get("kind") in TRANSITIONS else "fade", "music": music,
             "music_name": str(opts.get("music_name") or "")[:200] if music else "",
             "music_vol": round(_number(opts.get("music_vol"), 0, 1, 0.35), 2), "duck": bool(opts.get("duck", True))}
 
 
-def fade_between(prev, cur, fade):
-    """Длина перехода между соседними кусками {"path", "a", "b", "dur"} (так же считает mvFade в ui/app.js).
-    Разрезанный кусок, продолжающий предыдущий, стыкуется без перехода: иначе замедление посреди клипа
-    начиналось бы с наплыва."""
-    if prev["path"] == cur["path"] and abs(cur["a"] - prev["b"]) < 0.05:
-        return 0.0
-    d = min(fade, prev["dur"] * 0.4, cur["dur"] * 0.4)
-    return d if d >= 0.1 else 0.0
+def transition_between(prev, cur, opts):
+    """Переход между соседними кусками {"path", "a", "b", "dur", "tr", "td"}: (длина, вид); так же считают mvFade и
+    mvKind в ui/app.js. Разрезанный кусок, продолжающий предыдущий, стыкуется без перехода: иначе замедление
+    посреди клипа начиналось бы с наплыва. Но переход, выбранный для самого стыка, важнее."""
+    own = cur.get("tr")
+    if own == "none" or (not own and prev["path"] == cur["path"] and abs(cur["a"] - prev["b"]) < 0.05):
+        return 0.0, ""
+    length = (cur.get("td") or opts["fade"] or JOINT_FADE) if own else opts["fade"]
+    d = min(length, prev["dur"] * 0.4, cur["dur"] * 0.4)
+    return (d, own or opts["kind"]) if d >= 0.1 else (0.0, "")
 
 
 def tempo_filter(speed):
@@ -758,7 +771,7 @@ class ClipTools:
             args += ["-ss", "%.3f" % a, "-t", "%.3f" % (b - a), "-i", p["path"]]
             # длина — целое число кадров: иначе картинка и звук расходились бы на долю кадра с каждым стыком
             dur = max(1, round((b - a) / speed * fps)) / fps
-            spans.append({"path": p["path"], "a": a, "b": b, "dur": dur})
+            spans.append({"path": p["path"], "a": a, "b": b, "dur": dur, "tr": fx.get("tr"), "td": fx.get("td")})
             pre = ""
             if "zoom" in fx:
                 pre += "crop=iw/%.3f:ih/%.3f:(iw-ow)*%.4f:(ih-oh)*%.4f," % (fx["zoom"], fx["zoom"], fx["cx"], fx["cy"])
@@ -811,7 +824,7 @@ class ClipTools:
             else:
                 mix = "".join("[%d:a:%d]" % (i, t) for t in chosen)
                 chains.append("%samix=inputs=%d:normalize=0,%s[a%d]" % (mix, len(chosen), fix, i))
-        total = self._join_graph(chains, spans, fps, opts["fade"], ["a", "k"] if duck else ["a"])
+        total = self._join_graph(chains, spans, fps, opts, ["a", "k"] if duck else ["a"])
         if music:
             args += ["-stream_loop", "-1", "-i", music]   # короткая музыка повторяется
             out = min(2.0, total / 4)
@@ -862,14 +875,14 @@ class ClipTools:
         raise last or Fail("Склейка не получилась.")
 
     @staticmethod
-    def _join_graph(chains, spans, fps, fade, sounds):
+    def _join_graph(chains, spans, fps, opts, sounds):
         """Дописать в chains стыковку кусков [v0][a0]… в [outv][outa] (и [outk] — голоса для музыки).
-        Куски без перехода склеиваются встык, такие группы — наплывом. Возвращает длину ролика."""
-        groups, fades = [[0]], []
+        Куски без перехода склеиваются встык, такие группы — с переходом. Возвращает длину ролика."""
+        groups, fades = [[0]], []   # fades — [(длина, вид)]
         for i in range(1, len(spans)):
-            d = fade_between(spans[i - 1], spans[i], fade)
+            d, kind = transition_between(spans[i - 1], spans[i], opts)
             if d:
-                fades.append(max(1, round(d * fps)) / fps)
+                fades.append((max(1, round(d * fps)) / fps, kind))
                 groups.append([i])
             else:
                 groups[-1].append(i)
@@ -883,10 +896,10 @@ class ClipTools:
         total = sum(spans[i]["dur"] for i in groups[0])
         before = {s: "[g%s0]" % s for s in ["v"] + sounds}
         for g in range(1, len(groups)):
-            d = fades[g - 1]
+            d, kind = fades[g - 1]
             for s in ["v"] + sounds:
                 out = "[out%s]" % s if g == last else "[j%s%d]" % (s, g)
-                how = "xfade=transition=fade:duration=%.5f:offset=%.5f" % (d, total - d) if s == "v" else "acrossfade=d=%.5f:c1=tri:c2=tri" % d
+                how = "xfade=transition=%s:duration=%.5f:offset=%.5f" % (kind, d, total - d) if s == "v" else "acrossfade=d=%.5f:c1=tri:c2=tri" % d
                 chains.append("%s[g%s%d]%s%s" % (before[s], s, g, how, out))
                 before[s] = out
             total += sum(spans[i]["dur"] for i in groups[g]) - d

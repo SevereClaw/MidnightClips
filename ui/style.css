@@ -595,6 +595,9 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .view-mv.is-active { display: flex; flex-direction: column; gap: 10px; }
 .view-mv .view-head { margin-bottom: 2px; flex: none; }
 .mv-screen { position: relative; flex: none; height: clamp(180px, 36vh, 460px); background: #000; border: 4px solid var(--black); cursor: pointer; }
+.mv-frame { position: absolute; inset: 0; overflow: hidden; background: #000; }
+.mv-layer { position: absolute; inset: 0; overflow: hidden; background: #000; }
+.mv-layer.is-off { visibility: hidden; }
 .mv-pic { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: hidden; }
 .mv-screen.is-zoomed { cursor: grab; touch-action: none; }
 .mv-screen.is-zoomed:active { cursor: grabbing; }
@@ -605,7 +608,7 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .mv-fx small { font-weight: 400; color: #4d4400; }
 #mvMusicPick { max-width: 230px; overflow: hidden; text-overflow: ellipsis; display: inline-block; }
 .mv-fade { position: absolute; left: 0; top: 0; bottom: 0; background: linear-gradient(to right, rgba(0,0,0,.75), transparent); pointer-events: none; }
-#mvVideo { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.mv-pic video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
 .mv-hello { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; color: #bbb; font-size: 15px; pointer-events: none; text-align: center; }
 .mv-hello b { font-family: var(--display); font-style: italic; font-size: 24px; color: var(--yellow); }
 .mv-controls { display: flex; align-items: center; gap: 8px; flex: none; }
@@ -632,6 +635,10 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
 .mv-block .mv-x { position: absolute; right: 8px; top: 6px; width: 22px; height: 20px; border: 0; padding: 0; background: var(--black); color: var(--white); font-weight: 700; display: none; }
 .mv-block:hover .mv-x, .mv-block.is-sel .mv-x { display: block; }
 .mv-block .mv-x:hover { background: var(--red); }
+.mv-joint { position: absolute; top: 48px; width: 24px; height: 24px; margin-left: -12px; padding: 0; z-index: 3; border: 3px solid var(--black); border-radius: 50%;
+  background: var(--white); color: var(--black); font-size: 12px; font-weight: 900; line-height: 1; cursor: pointer; }
+.mv-joint.is-on { background: var(--orange); }
+.mv-joint:hover, .mv-joint:focus-visible { background: var(--yellow); transform: scale(1.2); }
 .mv-h { position: absolute; top: 0; bottom: 0; width: 12px; background: var(--yellow); cursor: ew-resize; z-index: 2; }
 .mv-h::after { content: ""; position: absolute; left: 3px; right: 3px; top: 50%; height: 16px; margin-top: -8px; border-left: 2px solid var(--black); border-right: 2px solid var(--black); }
 .mv-h.l { left: 0; } .mv-h.r { right: 0; }

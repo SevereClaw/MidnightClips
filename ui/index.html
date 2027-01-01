@@ -98,7 +98,10 @@
         </div>
       </header>
       <div class="mv-screen" id="mvScreen">
-        <div class="mv-pic" id="mvPic"><video id="mvVideo" preload="auto"></video></div>
+        <div class="mv-frame" id="mvFrame">
+          <div class="mv-layer"><div class="mv-pic"><video id="mvVideo" preload="auto"></video></div></div>
+          <div class="mv-layer is-off"><div class="mv-pic"><video id="mvVideo2" preload="auto"></video></div></div>
+        </div>
         <div class="mv-hello" id="mvHello"><b>Перетащите клипы на дорожку</b>из списка внизу или видео прямо из Проводника</div>
       </div>
       <div class="mv-controls">
@@ -125,10 +128,11 @@
           </select></label>
         <small id="mvFxHint"></small>
         <span class="pgap"></span>
-        <label title="Наплыв между кусками. Виден в готовом ролике, в просмотре куски сменяются сразу. Части одного разрезанного клипа стыкуются без перехода">Переходы
-          <select id="mvFades">
-            <option value="0">нет</option><option value="0.3">короткие</option><option value="0.6">плавные</option><option value="1">долгие</option>
-          </select></label>
+        <label title="Переход на всех стыках ролика. Свой переход для одного стыка — нажмите кружок между кусками на дорожке. Части одного разрезанного клипа стыкуются без перехода">Переходы
+          <select id="mvKinds"></select></label>
+        <select id="mvFades" title="Длина перехода" aria-label="Длина перехода">
+          <option value="0.3">короткие</option><option value="0.6">плавные</option><option value="1">долгие</option>
+        </select>
         <button class="cbtn" id="mvMusicPick" title="Музыка на весь ролик: короткая повторяется, в конце затихает"></button>
         <input type="range" class="vol" id="mvMusicVol" min="0" max="1" step="0.01" title="Громкость музыки" aria-label="Громкость музыки" tabindex="-1" hidden>
         <label id="mvDuckRow" title="Музыка сама становится тише, когда говорите вы или друзья в Discord. Слышно в готовом ролике. Работает для клипов с отдельными дорожками" hidden><input type="checkbox" id="mvDuck">тише под голос</label>

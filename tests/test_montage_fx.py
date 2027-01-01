@@ -107,6 +107,30 @@ def main():
         length(join("nofade", cut), 7)
         print("переходы: ok", flush=True)
 
+        # виды переходов: что в кадре через четверть и три четверти пути (точки: слева, посередине, справа)
+        two = [{"path": red, "start": 0, "end": 2, "tracks": None}, {"path": blue, "start": 0, "end": 2, "tracks": None}]
+        R, B = (254, 0, 0), (0, 0, 254)
+        look = {   # те же формулы рисуют переход в просмотре (mvPaint в ui/app.js)
+            "fade": [[(190, 0, 63)] * 3, [(63, 0, 190)] * 3], "fadeblack": [[(0, 0, 0)] * 3, [(0, 0, 185)] * 3],
+            "fadewhite": [[(255, 255, 255)] * 3, [(70, 70, 255)] * 3], "slideleft": [[R, R, B], [R, B, B]], "slideup": [[R] * 3, [B] * 3],
+            "wipeleft": [[R, R, B], [R, B, B]], "circleopen": [[R] * 3, [B] * 3], "zoomin": [[R] * 3, [(127, 0, 127)] * 3]}
+        assert set(look) == set(tools.TRANSITIONS)
+        for kind, want in look.items():
+            out = join("tr_" + kind, two, {"fade": 0.8, "kind": kind})
+            length(out, 3.2)
+            assert pixel(out, 0.5)[0] > 200 and pixel(out, 2.7)[2] > 200, kind
+            for t, row in zip((1.4, 1.8), want):
+                got = [pixel(out, t, x, 0.3) for x in (0.1, 0.5, 0.9)]
+                assert all(abs(g - w) < 25 for a, b in zip(got, row) for g, w in zip(a, b)), (kind, t, got, row)
+
+        # свой переход на стыке важнее общего, «none» его убирает, разрез клипа со своим переходом — с переходом
+        out = join("own", [two[0], dict(two[1], tr="slideleft", td=0.4), dict(two[0], tr="none"), dict(two[0], start=2, end=4, tr="fadeblack")], {"fade": 0.8})
+        length(out, 8 - 0.4 - 0.8)
+        length(join("own2", [two[0], dict(two[1], tr="circleopen")]), 4 - tools.JOINT_FADE)
+        assert tools.clean_piece_fx({"tr": "rm -rf", "td": 5}) == {} and tools.clean_montage_opts({"kind": "x"})["kind"] == "fade"
+        assert tools.clean_piece_fx({"tr": "none", "td": 1}) == {"tr": "none"}
+        print("виды переходов: ok", flush=True)
+
         # музыка короче ролика (повторяется) и тише, пока в микрофон говорят (2–4 с)
         game = os.path.join(work, "game.mp4")
         ff("-f", "lavfi", "-i", "color=gray:s=320x180:r=30:d=8", "-f", "lavfi", "-i",

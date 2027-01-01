@@ -2394,11 +2394,11 @@ $("btnAddChannel").onclick = () => {
 // из списка внизу или из Проводника, куски — мышью по дорожке, края кусков подрезаются ручками.
 
 let montage = [];        // [{path, name, a, b, tracks, speed?, zoom?, cx?, cy?}] — b = null: до конца (пока длина не известна)
-const MV_OPTS = { fade: 0, music: "", music_name: "", music_vol: 0.35, duck: true };
+const MV_OPTS = { fade: 0, kind: "fade", music: "", music_name: "", music_vol: 0.35, duck: true };
 let mvOpts = Object.assign({}, MV_OPTS);   // настройки всего ролика: переходы и музыка
 let mvBusy = false;      // идёт склейка монтажа
 let mvJobId = 0;
-const mvVideo = $("mvVideo");
+let mvVideo = $("mvVideo"), mvSpare = $("mvVideo2");   // идущий кусок и следующий за ним; на стыке меняются местами
 const mvInfo = {};       // path -> {duration}
 const mvStrip = {};      // path -> data-URL полосы кадров
 const mvUrls = {};       // path -> адрес для плеера
@@ -2411,12 +2411,22 @@ const mvSpeed = (p) => p.speed || 1;
 function mvLen(p) {   // сколько кусок длится в ролике — с учётом скорости
   return Math.max(0, p.b != null ? p.b - p.a : (mvInfo[p.path] ? mvInfo[p.path].duration - p.a : 0)) / mvSpeed(p);
 }
-function mvFade(i) {   // длина перехода перед куском i (так же считает fade_between в tools.py)
+// виды переходов: названия — из фильтра xfade, которым ролик склеивается (TRANSITIONS в tools.py)
+const MV_KINDS = [["fade", "Наплыв"], ["fadeblack", "Через чёрное"], ["fadewhite", "Вспышка"], ["slideleft", "Сдвиг вбок"], ["slideup", "Сдвиг вверх"],
+  ["wipeleft", "Шторка"], ["circleopen", "Круг"], ["zoomin", "Рывок вперёд"]];
+const MV_JOINT_FADE = 0.6;
+const mvKindName = (kind) => (MV_KINDS.find(([k]) => k === kind) || ["", "Без перехода"])[1];
+function mvGoesOn(i) {   // кусок i продолжает предыдущий — клип просто разрезали
   const prev = montage[i - 1], p = montage[i];
-  if (!prev || !p || !mvOpts.fade || (prev.path === p.path && prev.b != null && Math.abs(p.a - prev.b) < 0.05)) return 0;
-  const d = Math.min(mvOpts.fade, mvLen(prev) * 0.4, mvLen(p) * 0.4);
+  return !!prev && prev.path === p.path && prev.b != null && Math.abs(p.a - prev.b) < 0.05;
+}
+function mvFade(i) {   // длина перехода перед куском i (так же считает transition_between в tools.py)
+  const prev = montage[i - 1], p = montage[i];
+  if (!prev || !p || p.tr === "none" || (!p.tr && mvGoesOn(i))) return 0;
+  const d = Math.min(p.tr ? p.td || mvOpts.fade || MV_JOINT_FADE : mvOpts.fade, mvLen(prev) * 0.4, mvLen(p) * 0.4);
   return d >= 0.1 ? d : 0;
 }
+const mvKind = (i) => (mvFade(i) ? montage[i].tr || mvOpts.kind || "fade" : "none");
 function mvStarts() {   // при переходе куски накладываются: следующий начинается раньше, чем кончился предыдущий
   const out = [];
   let end = 0;
@@ -2516,6 +2526,18 @@ function mvRender() {
     el.append(name, time, x);
     track.appendChild(el);
   });
+  montage.forEach((p, i) => {   // кружок на стыке — свой переход
+    if (!i || Math.min(mvLen(p), mvLen(montage[i - 1])) * mvPps < 30) return;
+    const b = document.createElement("button"), kind = mvKind(i);
+    b.className = "mv-joint" + (kind !== "none" ? " is-on" : "");
+    b.style.left = (starts[i] + mvFade(i) / 2) * mvPps + "px";
+    b.textContent = kind !== "none" ? "◐" : "+";
+    b.title = "Переход: " + mvKindName(kind).toLowerCase() + (p.tr ? "" : " (как во всём ролике)") + " — нажмите, чтобы поменять";
+    b.setAttribute("aria-label", "Переход перед куском " + (i + 1));
+    b.addEventListener("pointerdown", (e) => e.stopPropagation());
+    b.onclick = () => mvJointMenu(i, b);
+    track.appendChild(b);
+  });
   // деления
   const ruler = $("mvRuler");
   ruler.innerHTML = "";
@@ -2559,6 +2581,35 @@ function mvShowDrop(index) {
   const at = index < montage.length ? starts[index] : mvTotal();
   $("mvDrop").hidden = false;
   $("mvDrop").style.left = at * mvPps + "px";
+}
+
+async function mvJointMenu(i, anchor) {
+  const p = montage[i], now = p.tr || "", length = mvFade(i);
+  const all = mvOpts.fade && !mvGoesOn(i) ? mvKindName(mvOpts.kind).toLowerCase() : "без перехода";
+  const mark = (on, label) => (on ? "✓ " : "") + label;
+  const items = [{ label: mark(!now, "Как везде — " + all), set: { tr: "", td: 0 }, cls: now ? "" : "is-last" },
+    { label: mark(now === "none", "Без перехода"), set: { tr: "none", td: 0 }, cls: now === "none" ? "is-last" : "" }]
+    .concat(MV_KINDS.map(([kind, name]) => ({ label: mark(now === kind, name), set: { tr: kind }, cls: now === kind ? "is-last" : "" })));
+  if (length) [[0.3, "Короткий"], [0.6, "Плавный"], [1, "Долгий"]].forEach(([sec, name]) =>
+    items.push({ label: mark(now && Math.abs((p.td || mvOpts.fade || MV_JOINT_FADE) - sec) < 0.01, name + ", " + mvNum(sec) + " с"), set: { tr: mvKind(i), td: sec } }));
+  const item = await showMenu("Переход " + i + " → " + (i + 1), items, anchor);
+  if (!item || montage[i] !== p) return;
+  mvRemember();
+  Object.assign(p, item.set);
+  if (!p.tr) delete p.tr;
+  if (!p.td) delete p.td;
+  mvChanged();
+  mvShowJoint(i);
+}
+let mvStopAt = null;
+function mvShowJoint(i) {   // сразу проиграть стык: секунда до перехода и секунда после
+  const at = mvStarts()[i];
+  mvVideo.pause();
+  mvCur = -1;
+  mvT = Math.max(0, at - 1);
+  mvStopAt = Math.min(mvTotal(), at + mvFade(i) + 1);
+  const { i: first, local } = mvLocate(mvT);
+  mvLoad(first, local, true);
 }
 
 // мышь на дорожке: перемотка, выбор, перестановка кусков, подрезка краёв
@@ -2690,6 +2741,7 @@ async function mvLoad(i, local, play) {
 }
 function mvSeek(T) {
   if (!montage.length) return;
+  mvStopAt = null;
   mvT = Math.max(0, Math.min(T, mvTotal()));
   const { i, local } = mvLocate(mvT);
   mvLoad(i, Math.min(local, Math.max(0, mvLen(montage[i]) - 0.04)), !mvVideo.paused);
@@ -2697,47 +2749,130 @@ function mvSeek(T) {
 }
 function mvToggle() {
   if (!montage.length) return;
+  mvStopAt = null;
   if (!mvVideo.paused) { mvVideo.pause(); mvDrawHead(); return; }
   if (mvT >= mvTotal() - 0.05) mvT = 0;
   const { i, local } = mvLocate(mvT);
   if (mvCur !== i || mvPath !== montage[i].path) mvLoad(i, local, true);
   else mvVideo.play().catch(() => {});
 }
+function mvNextPiece() {   // кусок кончился — следующий
+  const n = mvCur + 1, p = montage[n];
+  if (!p) { mvVideo.pause(); mvT = mvTotal(); return; }
+  if (mvSparePath !== p.path || mvSpare.readyState < 2 || mvSpare.seeking) { mvLoad(n, mvFade(n), true); return; }   // не успел загрузиться
+  mvToken++;
+  mvVideo.pause();
+  [mvVideo, mvSpare] = [mvSpare, mvVideo];   // следующий уже готов (а в переходе — и играет): просто меняем местами
+  mvSparePath = mvPath;
+  mvPath = p.path;
+  mvCur = n;
+  mvLook();
+  mvVideo.play().catch(() => {});
+}
+
+// Следующий кусок заранее загружен во второй плеер: стыки без паузы, а во время перехода видно и слышно оба.
+let mvSparePath = null, mvSpareSeek = 0, mvPainted = "";
+const mvLayer = (v) => v.parentElement.parentElement;
+function mvBlend() {
+  const n = mvCur + 1, p = montage[n], shown = montage[mvCur];
+  const trimming = mvDrag && mvDrag.kind === "trim";   // подрезаем край — нужен чистый кадр
+  if (!p || !shown || trimming || !$("view-montage").classList.contains("is-active")) { mvPaint("none", 0); return; }
+  if (mvSparePath !== p.path) {
+    const path = mvSparePath = p.path;
+    mvSpare.pause();
+    mvUrl(path).then((url) => { if (mvSparePath === path) mvSpare.src = url; });
+  }
+  const fade = mvFade(n), local = mvT - mvStarts()[n], inside = fade > 0 && local >= 0 && mvSpare.readyState >= 2;
+  const playing = inside && !mvVideo.paused;
+  if (mvSpare.readyState >= 1) {
+    const want = p.a + (fade > 0 ? Math.max(0, Math.min(local, fade)) : 0) * mvSpeed(p);
+    const off = Math.abs(mvSpare.currentTime - want), now = performance.now();
+    if (!mvSpare.seeking && off > (playing ? 0.2 * mvSpeed(p) : 0.03) && (!playing || now - mvSpareSeek > 1000)) { mvSpareSeek = now; mvSpare.currentTime = want; }
+    if (mvSpare.playbackRate !== mvSpeed(p)) mvSpare.playbackRate = mvSpeed(p);
+  }
+  if (playing && mvSpare.paused) mvSpare.play().catch(() => {});
+  else if (!playing && !mvSpare.paused) mvSpare.pause();
+  if (inside) mvFit(mvSpare, p);
+  mvPaint(inside ? mvKind(n) : "none", inside ? Math.min(1, local / fade) : 0);
+}
+const mvSmooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+function mvPaint(kind, done) {   // done: 0 — виден только уходящий кусок, 1 — только приходящий. Формулы — как у xfade в FFmpeg
+  const key = kind + done + mvVideo.id;
+  if (key === mvPainted) return;
+  mvPainted = key;
+  const from = mvLayer(mvVideo), to = mvLayer(mvSpare), left = 1 - done;
+  const a = { opacity: "", transform: "" }, b = { opacity: "", transform: "", clipPath: "", maskImage: "" };
+  if (kind === "fade") b.opacity = done;
+  else if (kind === "fadeblack" || kind === "fadewhite") {
+    const old = left * mvSmooth(0.8, 1, left), fresh = done * (1 - mvSmooth(0.2, 1, left));
+    b.opacity = fresh;
+    a.opacity = fresh < 1 ? old / (1 - fresh) : 0;
+  } else if (kind === "slideleft") { a.transform = "translateX(" + -done * 100 + "%)"; b.transform = "translateX(" + left * 100 + "%)"; }
+  else if (kind === "slideup") { a.transform = "translateY(" + -done * 100 + "%)"; b.transform = "translateY(" + left * 100 + "%)"; }
+  else if (kind === "wipeleft") b.clipPath = "inset(0 0 0 " + left * 100 + "%)";
+  else if (kind === "circleopen") {
+    const p = (left - 0.5) * 3;
+    b.maskImage = "radial-gradient(circle farthest-corner at center, #000 " + -p * 100 + "%, transparent " + (1 - p) * 100 + "%)";
+  } else if (kind === "zoomin") {
+    a.transform = "scale(" + 1 / Math.max(0.001, mvSmooth(0.5, 1, left)) + ")";
+    b.opacity = 1 - mvSmooth(0, 0.5, left);
+  }
+  Object.assign(from.style, { clipPath: "", maskImage: "", zIndex: 1 }, a);
+  Object.assign(to.style, { zIndex: 2 }, b);
+  from.classList.remove("is-off");
+  to.classList.toggle("is-off", kind === "none");
+  $("mvFrame").style.background = kind === "fadewhite" ? "#fff" : "#000";
+  mvVideo.volume = kind === "none" ? 1 : left;
+  mvSpare.volume = done;
+}
 function mvLoop() {
   if (!mvVideo.paused && mvCur >= 0 && montage[mvCur]) {
     const p = montage[mvCur], t = mvVideo.currentTime;
     const end = p.a + mvLen(p) * mvSpeed(p);
-    if (t >= end - 0.03 * mvSpeed(p)) {   // кусок кончился — следующий
-      if (mvCur + 1 < montage.length) mvLoad(mvCur + 1, mvFade(mvCur + 1), true);   // начало следующего уже «прошло» в переходе
-      else { mvVideo.pause(); mvT = mvTotal(); }
-    } else mvT = mvStarts()[mvCur] + Math.max(0, t - p.a) / mvSpeed(p);
+    if (t >= end - 0.03 * mvSpeed(p)) mvNextPiece();
+    else mvT = mvStarts()[mvCur] + Math.max(0, t - p.a) / mvSpeed(p);
     mvDrawHead();
     const box = $("mvTimeline"), x = mvT * mvPps;   // метка не уходит за край
     if (x > box.scrollLeft + box.clientWidth - 40) box.scrollLeft = x - 80;
+    if (mvStopAt != null && mvT >= mvStopAt) { mvStopAt = null; mvVideo.pause(); }
   }
+  mvBlend();
   mvSyncMusic();
   requestAnimationFrame(mvLoop);
 }
 requestAnimationFrame(mvLoop);
-["play", "pause"].forEach((n) => mvVideo.addEventListener(n, mvDrawHead));
+[mvVideo, mvSpare].forEach((v) => {
+  ["play", "pause"].forEach((n) => v.addEventListener(n, mvDrawHead));
+  v.addEventListener("ended", () => { if (v === mvVideo && mvCur >= 0) mvNextPiece(); });   // файл чуть короче, чем написано в его заголовке
+  v.addEventListener("loadedmetadata", () => { mvSizes[v === mvVideo ? mvPath : mvSparePath] = [v.videoWidth, v.videoHeight]; mvLook(); });
+});
 $("mvPlay").onclick = mvToggle;
 
 // ---- скорость и приближение куска, переходы и музыка ролика
 const mvMusic = new Audio();
 let mvMusicPath = "";
 const mvNum = (v) => String(v).replace(".", ",");
-function mvLook() {   // показать в просмотре скорость и приближение текущего куска
-  const p = montage[mvCur];
-  mvVideo.playbackRate = p ? mvSpeed(p) : 1;
-  const zoom = (p && p.zoom) || 1, pic = $("mvPic"), box = $("mvScreen");
-  const vw = mvVideo.videoWidth, vh = mvVideo.videoHeight, bw = box.clientWidth, bh = box.clientHeight;
+const mvSizes = {};      // path -> [ширина, высота] кадра
+function mvFit(video, p) {   // кадр куска внутри кадра ролика и приближение — как при склейке
+  const pic = video.parentElement, bw = $("mvFrame").clientWidth, bh = $("mvFrame").clientHeight;
+  const vw = video.videoWidth, vh = video.videoHeight, zoom = (p && p.zoom) || 1;
   if (vw && vh && bw && bh) {   // рамка ровно по картинке: приближение не вылезает на чёрные поля
     const k = Math.min(bw / vw, bh / vh);
     Object.assign(pic.style, { width: vw * k + "px", height: vh * k + "px", left: (bw - vw * k) / 2 + "px", top: (bh - vh * k) / 2 + "px" });
   }
-  mvVideo.style.transform = zoom > 1 ? "scale(" + zoom + ")" : "";
-  mvVideo.style.transformOrigin = p && p.zoom ? p.cx * 100 + "% " + p.cy * 100 + "%" : "";
-  box.classList.toggle("is-zoomed", zoom > 1);
+  video.style.transform = zoom > 1 ? "scale(" + zoom + ")" : "";
+  video.style.transformOrigin = p && p.zoom ? p.cx * 100 + "% " + p.cy * 100 + "%" : "";
+}
+function mvLook() {   // показать в просмотре скорость и приближение текущего куска
+  const p = montage[mvCur], box = $("mvScreen"), bw = box.clientWidth, bh = box.clientHeight;
+  mvVideo.playbackRate = p ? mvSpeed(p) : 1;
+  const [w, h] = (montage[0] && mvSizes[montage[0].path]) || [mvVideo.videoWidth, mvVideo.videoHeight];   // кадр ролика — как у первого клипа
+  if (w && h && bw && bh) {
+    const k = Math.min(bw / w, bh / h);
+    Object.assign($("mvFrame").style, { inset: "auto", width: w * k + "px", height: h * k + "px", left: (bw - w * k) / 2 + "px", top: (bh - h * k) / 2 + "px" });
+  }
+  mvFit(mvVideo, p);
+  box.classList.toggle("is-zoomed", !!(p && p.zoom > 1));
 }
 function mvRenderFx() {
   const p = montage[mvSel];
@@ -2745,6 +2880,8 @@ function mvRenderFx() {
   $("mvSpeed").value = String(p ? mvSpeed(p) : 1);
   $("mvCloser").value = String((p && p.zoom) || 1);
   $("mvFxHint").textContent = !p ? "Выберите кусок на дорожке" : p.zoom ? "Тяните картинку — выберите, что приблизить" : "";
+  $("mvKinds").value = mvOpts.fade ? mvOpts.kind : "none";
+  $("mvFades").hidden = !mvOpts.fade;
   $("mvFades").value = String(mvOpts.fade);
   $("mvMusicPick").textContent = mvOpts.music ? "♪ " + mvOpts.music_name : "Добавить музыку…";
   ["mvMusicVol", "mvDuckRow", "mvMusicOff"].forEach((id) => { $(id).hidden = !mvOpts.music; });
@@ -2775,7 +2912,17 @@ $("mvCloser").onchange = (e) => {
   mvShowPiece(mvSel);
   mvChanged();
 };
-$("mvFades").onchange = (e) => { mvRemember(); mvOpts.fade = parseFloat(e.target.value); mvCur = -1; mvChanged(); mvSeek(mvT); };
+[["none", "нет"]].concat(MV_KINDS).forEach(([kind, name]) => $("mvKinds").add(new Option(name.toLowerCase(), kind)));
+function mvSetFades(values) {   // переход во всём ролике; сразу показать первый стык, где он есть
+  mvRemember();
+  Object.assign(mvOpts, values);
+  mvCur = -1;
+  mvChanged();
+  const i = montage.findIndex((p, n) => n && !p.tr && mvFade(n));
+  if (i > 0) mvShowJoint(i); else mvSeek(mvT);
+}
+$("mvKinds").onchange = (e) => mvSetFades(e.target.value === "none" ? { fade: 0 } : { kind: e.target.value, fade: mvOpts.fade || MV_JOINT_FADE });
+$("mvFades").onchange = (e) => mvSetFades({ fade: parseFloat(e.target.value) });
 $("mvMusicPick").onclick = async () => {
   const got = await api.pick_music();
   if (!got) return;
@@ -2798,7 +2945,7 @@ async function mvLoadMusic() {
   if (url) mvMusic.src = url; else mvMusic.removeAttribute("src");
   if (path && !url) flash("Файл с музыкой не найден: " + mvOpts.music_name, true);
 }
-["mvSpeed", "mvCloser", "mvFades"].forEach((id) => $(id).addEventListener("change", (e) => e.target.blur()));   // пробел — снова «играть»
+["mvSpeed", "mvCloser", "mvKinds", "mvFades"].forEach((id) => $(id).addEventListener("change", (e) => e.target.blur()));   // пробел — снова «играть»
 mvMusic.loop = true;
 function mvSyncMusic() {   // музыка в просмотре идёт вместе с роликом
   const on = !mvVideo.paused && mvOpts.music && mvMusic.duration > 0;
@@ -2808,7 +2955,6 @@ function mvSyncMusic() {   // музыка в просмотре идёт вме
   if (Math.min(off, mvMusic.duration - off) > 0.4) mvMusic.currentTime = want;
   if (mvMusic.paused) mvMusic.play().catch(() => {});
 }
-mvVideo.addEventListener("loadedmetadata", mvLook);
 // экран: нажатие — играть или пауза, а у приближённого куска можно тянуть картинку
 let mvPan = null;
 $("mvScreen").addEventListener("pointerdown", (e) => {
@@ -2819,7 +2965,7 @@ $("mvScreen").addEventListener("pointerdown", (e) => {
 });
 $("mvScreen").addEventListener("pointermove", (e) => {
   if (!mvPan || !mvPan.p) return;
-  const dx = e.clientX - mvPan.x, dy = e.clientY - mvPan.y, p = mvPan.p, pic = $("mvPic");
+  const dx = e.clientX - mvPan.x, dy = e.clientY - mvPan.y, p = mvPan.p, pic = mvVideo.parentElement;
   if (!mvPan.moved) {
     if (Math.hypot(dx, dy) < 5) return;
     mvPan.moved = true;
@@ -2846,7 +2992,7 @@ function mvSplit() {
   if (local < MV_MIN || len - local < MV_MIN) { flash("Слишком близко к краю куска"); return; }
   mvRemember();
   const cut = p.a + local * mvSpeed(p);
-  montage.splice(i, 1, Object.assign({}, p, { b: cut }), Object.assign({}, p, { a: cut, b: p.a + len * mvSpeed(p) }));
+  montage.splice(i, 1, Object.assign({}, p, { b: cut }), Object.assign({}, p, { a: cut, b: p.a + len * mvSpeed(p), tr: undefined, td: undefined }));   // переход остаётся у первой половины
   mvSel = i + 1;
   mvChanged();
 }
@@ -2867,7 +3013,7 @@ $("mvClear").onclick = async () => {
   if (await ask({ title: "Очистить монтаж?", text: "Все куски уйдут с дорожки. Сами клипы и видео не удаляются.", okLabel: "Очистить" }) !== true) return;
   mvRemember();
   montage = []; mvSel = -1; mvT = 0; mvCur = -1; mvPath = null;
-  mvOpts = Object.assign({}, MV_OPTS, { fade: mvOpts.fade, music_vol: mvOpts.music_vol, duck: mvOpts.duck });
+  mvOpts = Object.assign({}, MV_OPTS, { fade: mvOpts.fade, kind: mvOpts.kind, music_vol: mvOpts.music_vol, duck: mvOpts.duck });
   mvLoadMusic();
   mvVideo.pause(); mvVideo.removeAttribute("src"); mvVideo.load();
   mvChanged();
@@ -2883,7 +3029,7 @@ $("mvJoin").onclick = async () => {
   mvShowJob({ stage: "Начинаю склейку…", percent: null });
   mvRender();
   const pieces = montage.map((p) => ({ path: p.path, start: p.a, end: p.b != null ? p.b : 0, tracks: p.tracks,
-    speed: p.speed, zoom: p.zoom, cx: p.cx, cy: p.cy }));
+    speed: p.speed, zoom: p.zoom, cx: p.cx, cy: p.cy, tr: p.tr, td: p.td }));
   if (!(await api.montage(pieces, mvOpts))) mvFinishJob({ ok: false, text: "Сейчас занято другой задачей — подождите." });
 };
 $("mvCancel").onclick = () => api.cancel_job(mvJobId || null);
