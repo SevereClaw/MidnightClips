@@ -54,6 +54,12 @@ function Stop-Left {
 function Remove-Dir($path) {
   if (Test-Path -LiteralPath $path) { Remove-Item -LiteralPath $path -Recurse -Force -ErrorAction Stop }
 }
+# Переименовать целиком или никак. Move-Item здесь нельзя: если в папке занят хоть один файл, он переносит
+# остальные по одному и бросает на полпути — от старой версии остаётся половина.
+function Move-Whole($from, $to) {
+  if (Test-Path -LiteralPath $from -PathType Container) { [System.IO.Directory]::Move($from, $to) }
+  else { [System.IO.File]::Move($from, $to) }
+}
 # Все ли файлы из $a есть в $b и того же размера.
 function Assert-Same($a, $b) {
   foreach ($item in @(Get-ChildItem -LiteralPath $a -Force)) {
@@ -81,7 +87,7 @@ function Restore-Old($names) {
         $kept = Join-Path $old $n
         if (Test-Path -LiteralPath $kept) {
           Remove-Dir (Join-Path $dst $n)
-          Move-Item -LiteralPath $kept -Destination (Join-Path $dst $n) -ErrorAction Stop
+          Move-Whole $kept (Join-Path $dst $n)
         }
         $back = $true
       } catch { Log ("restore failed: " + $_.Exception.Message); Start-Sleep -Seconds 1 }
@@ -99,10 +105,10 @@ function Switch-Version {
     foreach ($n in $names) {
       $now = Join-Path $dst $n
       if (Test-Path -LiteralPath $now) {
-        Move-Item -LiteralPath $now -Destination (Join-Path $old $n) -ErrorAction Stop
+        Move-Whole $now (Join-Path $old $n)
         $moved += $n
       }
-      Move-Item -LiteralPath (Join-Path $fresh $n) -Destination $now -ErrorAction Stop
+      Move-Whole (Join-Path $fresh $n) $now
     }
   } catch {
     $why = $_.Exception.Message
