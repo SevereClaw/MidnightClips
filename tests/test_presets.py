@@ -56,6 +56,7 @@ def main():
     assert app.recorder.recording_since is not None
     assert (app.cfg["fps"], app.cfg["bitrate_mbps"]) == (30, 6) and app.cfg["clip_restore"]
     time.sleep(6)
+    recording_session = app.recorder._session
     app.toggle_record("Проверка")
     t0 = time.time()
     while not [1 for k, _ in events if k == "saved"] and time.time() - t0 < 30:
@@ -73,7 +74,12 @@ def main():
     assert (app.cfg["fps"], app.cfg["bitrate_mbps"], app.cfg["clip_restore"]) == (60, 12, "")
 
     # клип после возврата — снова с настройками клипов
-    time.sleep(7)
+    # «в эфире» могло остаться от захвата записи, а на слабом сервере новый начинается секунд за семь —
+    # ждём новый сеанс захвата и его кусочки, а не время
+    t0 = time.time()
+    while not (app.recorder._session != recording_session and app.recorder.state == "on"
+               and len(app.recorder._segments()) >= 3) and time.time() - t0 < 60:
+        time.sleep(0.2)
     events.clear()
     app.save_clip()
     t0 = time.time()
