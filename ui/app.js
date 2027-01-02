@@ -1267,15 +1267,29 @@ function osd(text) {
   clearTimeout(osdTimer);
   osdTimer = setTimeout(() => { $("edOsd").hidden = true; }, Math.max(800, text.length * 45));   // длинную подсказку — успеть прочитать
 }
+const pShown = { time: "", left: "" };   // что сейчас на панели плеера
 function drawPlayer() {
   const dur = video.duration || 0;
-  $("pTime").textContent = fmtTime(video.currentTime) + " / " + fmtTime(dur);
-  if (dur) $("tlHead").style.left = (video.currentTime / dur * 100) + "%";
+  // меняем страницу, только когда есть что менять: цифры — раз в 0,1 с, метку — на тысячную долю шкалы
+  const time = fmtTime(video.currentTime) + " / " + fmtTime(dur);
+  if (time !== pShown.time) $("pTime").textContent = pShown.time = time;
+  const left = dur ? (video.currentTime / dur * 100).toFixed(1) + "%" : "";
+  if (left && left !== pShown.left) $("tlHead").style.left = pShown.left = left;
   // Значок меняем только когда меняется состояние. Раньше он перерисовывался каждый кадр, и нажатие,
   // попавшее между кадрами, терялось: пауза срабатывала через раз.
   const icon = video.paused ? "play" : "pause";
   if ($("pPlay").dataset.icon !== icon) { $("pPlay").dataset.icon = icon; $("pPlay").innerHTML = ICONS[icon]; }
-  $("edBig").hidden = !video.paused || !dur || scrubbing;
+  const big = !video.paused || !dur || scrubbing;
+  if ($("edBig").hidden !== big) $("edBig").hidden = big;
+}
+// Раз на кадр видео, а не на каждое обновление экрана: на мониторе 144–240 Гц иначе окно перерисовывалось бы
+// в несколько раз чаще, чем меняется картинка, и отнимало кадры у игры.
+let playerWaiting = false;
+function playerNext() {
+  if (playerWaiting) return;
+  playerWaiting = true;
+  const go = () => { playerWaiting = false; playerLoop(); };
+  if (video.requestVideoFrameCallback) video.requestVideoFrameCallback(go); else requestAnimationFrame(go);
 }
 function playerLoop() {   // пока идёт воспроизведение, метка времени движется плавно
   if ($("editor").hidden) return;
@@ -1298,7 +1312,7 @@ function playerLoop() {   // пока идёт воспроизведение, �
       const want = Math.min(1, edVol * trackVol(edTracks[edDiscord]) * level);
       if (Math.abs(a.volume - want) > 0.001) a.volume = want;
     }
-    requestAnimationFrame(playerLoop);
+    playerNext();
   }
 }
 let playLast = 0;
@@ -1379,7 +1393,7 @@ video.addEventListener("play", edWake);
 video.addEventListener("pause", edWake);
 
 ["play", "pause", "seeked", "loadedmetadata", "ended", "timeupdate"].forEach((name) => video.addEventListener(name, drawPlayer));
-video.addEventListener("play", () => requestAnimationFrame(playerLoop));
+video.addEventListener("play", playerNext);
 $("pPlay").onclick = togglePlay;
 $("pBack").onclick = (e) => seekBy(e.shiftKey ? -1 : -5);
 $("pFwd").onclick = (e) => seekBy(e.shiftKey ? 1 : 5);
@@ -1777,6 +1791,7 @@ async function openEditor(clip, quiet) {
   $("edPrev").disabled = !prev;
   $("edNext").disabled = !next;
   $("editor").hidden = false;
+  document.body.classList.add("is-watching");
   segs = []; segSel = -1; segUndo = [];
   $("tlCuts").innerHTML = ""; $("tlRuler").innerHTML = "";
   $("tlStrip").style.backgroundImage = "";
@@ -1866,6 +1881,7 @@ function closeEditor() {
   video.removeAttribute("src");
   video.load();
   $("editor").hidden = true;
+  document.body.classList.remove("is-watching");
   edClip = null;
 }
 video.addEventListener("loadedmetadata", () => {
@@ -2952,9 +2968,11 @@ function mvLoop() {
   }
   mvBlend();
   mvSyncMusic();
-  requestAnimationFrame(mvLoop);
+  mvLooping = $("view-montage").classList.contains("is-active");   // монтаж закрыт — не будим экран зря
+  if (mvLooping) requestAnimationFrame(mvLoop);
 }
-requestAnimationFrame(mvLoop);
+let mvLooping = false;
+function mvWake() { if (!mvLooping) { mvLooping = true; requestAnimationFrame(mvLoop); } }
 [mvVideo, mvSpare].forEach((v) => {
   ["play", "pause"].forEach((n) => v.addEventListener(n, mvDrawHead));
   v.addEventListener("ended", () => { if (v === mvVideo && mvCur >= 0) mvNextPiece(); });   // файл чуть короче, чем написано в его заголовке
@@ -3878,7 +3896,7 @@ document.querySelectorAll(".nav-item").forEach((item) => {
     document.querySelectorAll(".view").forEach((v) => v.classList.toggle("is-active", v.id === "view-" + item.dataset.view));
     if (trashOpen) openTrash(false);
     if (item.dataset.view === "clips") loadClips();
-    if (item.dataset.view === "montage") { mvRenderBin(); requestAnimationFrame(mvRender); } else mvVideo.pause();
+    if (item.dataset.view === "montage") { mvRenderBin(); requestAnimationFrame(mvRender); mvWake(); } else mvVideo.pause();
     if (item.dataset.view === "settings") { renderDrives(); renderSyv(); }   // флешку могли вставить, панель — запустить
     $("tbWhere").textContent = VIEW_NAMES[item.dataset.view] || "";   // флешку могли вставить или вынуть
     syncPicked();

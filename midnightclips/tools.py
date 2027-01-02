@@ -15,6 +15,8 @@ from . import APP_NAME, __version__, cloud
 from .config import resource_dir
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+# шкала, волна и дорожки готовятся, пока клип уже играет (а рядом может идти игра) — с пониженным приоритетом
+CALM = NO_WINDOW | 0x00004000 if sys.platform == "win32" else 0
 WEBHOOK_RE = re.compile(r"^https://(?:[a-z]+\.)?discord(?:app)?\.com/api/(?:v\d+/)?webhooks/\d+/[\w-]+", re.I)
 
 
@@ -82,10 +84,10 @@ def film_strip(ffmpeg, path, cache_dir, count=24, height=56):
         except Fail:
             return None
         rate = max(0.001, count / max(0.5, duration))
-        args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-skip_frame", "nokey", "-i", path, "-an",
+        args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", "-threads", "2", "-skip_frame", "nokey", "-i", path, "-an",
                 "-vf", "fps=%.5f,scale=-2:%d,tile=%dx1" % (rate, height, count), "-frames:v", "1", "-q:v", "6", jpg + ".tmp.jpg"]
         try:
-            subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=90, creationflags=NO_WINDOW)
+            subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=90, creationflags=CALM)
             os.replace(jpg + ".tmp.jpg", jpg)
         except (OSError, subprocess.SubprocessError):
             return None
@@ -124,7 +126,7 @@ def wave_peaks(ffmpeg, path, cache_dir, count=800):
     args = [ffmpeg, "-hide_banner", "-loglevel", "error", "-i", path, "-vn", "-map", "0:a:0?", "-ac", "1", "-ar", "2000",
             "-f", "s16le", "-"]
     try:
-        raw = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, creationflags=NO_WINDOW).stdout
+        raw = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, creationflags=CALM).stdout
     except (OSError, subprocess.SubprocessError):
         return None
     samples = array.array("h")
@@ -475,7 +477,7 @@ def split_tracks(ffmpeg, path, cache_dir):
     for n, out in enumerate(files, 1):
         args += ["-map", "0:a:%d" % n, "-c", "copy", "-movflags", "+faststart", "-f", "mp4", out + ".part"]
     try:
-        done = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, creationflags=NO_WINDOW)
+        done = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, timeout=120, creationflags=CALM)
         if done.returncode != 0:
             return []
         for out in files:
