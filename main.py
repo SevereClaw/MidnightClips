@@ -25,7 +25,7 @@ from midnightclips import tools as clip_tools
 from midnightclips import games
 from midnightclips import presence
 from midnightclips import gameart
-from midnightclips import intro, shinri
+from midnightclips import faces, intro, shinri
 from midnightclips.games import date_text, nice_game, short_clip_name
 from midnightclips.tools import ClipTools
 from midnightclips.updater import REPO, Updater
@@ -113,6 +113,9 @@ class App:
         self._front_exe = ""                  # exe игры, которую последней видели на экране
         self.art = gameart.GameArt(cache_dir(), log=lambda text: self.recorder._log(text),
                                    on_found=lambda: self.update_presence())   # значок игры в статусе Discord
+        self.faces = faces.Faces(data_dir(), cache_dir(), self.art, lambda: str(self.cfg["discord_bot_token"] or "").strip(),
+                                 log=lambda text: self.recorder._log(text),
+                                 on_found=lambda: self.push("faces", {}))   # аватарки и значки в фильтрах галереи
         self.syv = syv.Link()   # Steal Your Voice: мьют, эффект голоса и пресеты — в меню поверх игры
         self.tools = ClipTools(self.cfg, self.ffmpeg, os.path.join(cache_dir(), "tools"), self.on_tool_event,
                                self.log_path)
@@ -734,6 +737,8 @@ class App:
         people = [str(n) for n in (reply or {}).get("members") or [] if str(n).strip()]
         out = []
         for v in voices:
+            if isinstance(v, dict):
+                self.faces.learn(v.get("name"), v.get("id"))   # по номеру найдётся аватарка
             try:
                 s, e = max(0.0, float(v["s"]) - start), min(end - start, float(v["e"]) - start)
             except (KeyError, TypeError, ValueError):
@@ -1621,6 +1626,11 @@ class Api:
 
     def list_clips(self):
         return self._app.library.list()
+
+    def gallery_art(self, names, games):
+        """Картинки для фильтров: аватарки друзей и значки игр. Чего ещё нет — найдётся в фоне (событие faces)."""
+        return self._app.faces.look([str(n) for n in (names or [])[:200]],
+                                    {str(k): str(v or "") for k, v in list((games or {}).items())[:200]})
 
     def get_thumb(self, path):
         return self._app.library.thumb(path, force=self._app.allowed(path))

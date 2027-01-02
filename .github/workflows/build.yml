@@ -151,6 +151,10 @@ jobs:
         run: python tests/test_gameart.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить аватарки и значки в фильтрах галереи
+        run: python tests/test_faces.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить мини-заставку в начале клипа
         run: python tests/test_intro.py
         env:

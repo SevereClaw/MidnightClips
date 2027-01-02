@@ -57,6 +57,11 @@ const demoApi = {
   set_settings: async (v) => Object.assign(demo.settings, v),
   get_options: async () => ({ monitors: ["Монитор 1 — 2560×1440 (основной)", "Монитор 2 — 1920×1080"], mics: ["Микрофон (USB Audio)"] }),
   list_clips: async () => demo.clips,
+  gallery_art: async (names, games) => {
+    const pic = (hue, text) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><rect width='96' height='96' fill='hsl(${hue},60%,45%)'/><text x='48' y='66' font-size='52' text-anchor='middle' fill='white'>${text}</text></svg>`);
+    const people = Object.fromEntries(names.map((n, i) => [n, { id: n === "Лёша" ? "" : String(i + 1), image: n === "Лёша" ? "" : pic(i * 97, "☺") }]));
+    return { people, games: Object.fromEntries(Object.keys(games).map((g, i) => [g, /firefox|стол|ДжоДжо/.test(g) ? "" : pic(i * 61 + 200, "★")])) };
+  },
   clip_wave: async () => ({ peaks: Array.from({ length: 800 }, (_, i) => Math.max(0, Math.min(1, 0.35 + 0.25 * Math.sin(i / 17) + (i % 97 < 6 ? 0.5 : 0)
     + ((i > 230 && i < 262) || (i > 540 && i < 590) ? 0.4 : 0) + Math.random() * 0.15))) }),   // выстрелы и два места, где кричали
   get_thumb: async (path) => {
@@ -321,6 +326,7 @@ window.onBackendEvent = (kind, data) => {
     loadClips();
   }
   else if (kind === "trash") loadTrash();
+  else if (kind === "faces") loadArt();   // нашлись аватарки друзей или значки игр
   else if (kind === "moments") { if (data.total > 1) $("mvBest").textContent = "Ищу… " + (data.done + 1) + " из " + data.total; }
   else if (kind === "job_done") routeJob(data, true);
   else if (kind === "files_dropped") mvFilesDropped(data.items || []);
@@ -485,10 +491,27 @@ function friendsOf(clip) {
   return [...new Set([...(clip.people || []), ...(clip.voices || []).map((v) => v.name)])].filter((n) => n && n !== "Друг");
 }
 
-const FRIEND_CHIPS = 8;   // кнопками — самые частые; остальных находит поиск
+const FRIEND_CHIPS = 8;   // аватарками — самые частые; остальные — под «+N»
+const GAME_CHIPS = 8;
+let art = { people: {}, games: {} };   // аватарки друзей и значки игр: {имя: {id, image}}, {название: картинка}
+
+// Один человек мог сменить имя: имена с одним номером Discord — одна аватарка.
+function friendKey(name) { const a = art.people[name]; return a && a.id ? "#" + a.id : name; }
+
+async function loadArt() {
+  const names = [...new Set(clips.flatMap(friendsOf))], games = {};
+  clips.forEach((c) => { const t = topicOf(c); if (t && !games[t]) games[t] = c.game || ""; });
+  const before = friendFilter && Object.keys(art.people).concat(names).find((n) => friendKey(n) === friendFilter);
+  art = (await api.gallery_art(names, games)) || art;
+  if (before) friendFilter = friendKey(before);
+  renderChips();
+  if (friendFilter) renderClips();   // у друга мог найтись номер — а с ним и клипы под прежним именем
+}
 
 function renderChips() {
-  const games = [...new Set(clips.map(topicOf).filter(Boolean))];   // старая папка gmod_win64 и новая Garry's Mod — одна
+  const count = new Map();   // игра или что смотрели → сколько клипов
+  clips.forEach((c) => { const t = topicOf(c); if (t) count.set(t, (count.get(t) || 0) + 1); });
+  const games = [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a.localeCompare(b, "ru"));
   const tags = [...new Set(clips.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "ru"));
   const hasFav = clips.some((c) => c.favorite);
   const box = $("chips");
@@ -496,25 +519,100 @@ function renderChips() {
   if (games.length < 2) gameFilter = "";
   if (gameFilter && !games.includes(gameFilter)) gameFilter = "";
   if (tagFilter && !tags.includes(tagFilter)) tagFilter = "";
-  const met = new Map();
-  clips.forEach((c) => friendsOf(c).forEach((n) => met.set(n, (met.get(n) || 0) + 1)));
+  const met = new Map();     // друг → {имя (последнее), прежние имена, сколько клипов, картинка}
+  clips.forEach((c) => {
+    const here = new Set();
+    friendsOf(c).forEach((n) => {
+      const key = friendKey(n);
+      const f = met.get(key) || { key, name: n, names: new Set(), n: 0, image: "" };
+      f.names.add(n);
+      f.image = f.image || (art.people[n] || {}).image || "";
+      if (!here.has(key)) { here.add(key); f.n++; }
+      met.set(key, f);
+    });
+  });
   if (friendFilter && !met.has(friendFilter)) friendFilter = "";
-  const friends = [...met.keys()].sort((a, b) => met.get(b) - met.get(a) || a.localeCompare(b, "ru")).slice(0, FRIEND_CHIPS);
-  if (friendFilter && !friends.includes(friendFilter)) friends.push(friendFilter);
+  const friends = [...met.values()].sort((a, b) => b.n - a.n || a.name.localeCompare(b.name, "ru"));
   if (!hasFav) favOnly = false;
   if (games.length < 2 && !tags.length && !hasFav && !friends.length) return;
+  const redraw = () => { renderChips(); renderClips(); };
   const chip = (label, active, cls, fn) => {
     const b = document.createElement("button");
     b.className = "chip" + (cls ? " " + cls : "") + (active ? " is-active" : "");
     b.textContent = label;
-    b.onclick = () => { fn(); renderChips(); renderClips(); };
+    b.setAttribute("aria-pressed", String(active));
+    b.onclick = () => { fn(); redraw(); };
     box.appendChild(b);
+    return b;
   };
+  const group = (title) => {
+    const g = document.createElement("div");
+    g.className = "chip-group";
+    g.setAttribute("role", "group");
+    g.setAttribute("aria-label", title);
+    const t = document.createElement("span");
+    t.className = "chip-title";
+    t.textContent = title;
+    g.appendChild(t);
+    box.appendChild(g);
+    return g;
+  };
+  // Картинка вместо надписи; название — при наведении, а у выбранной — рядом.
+  const face = (to, { name, tip, image, active, cls, pick }) => {
+    const b = document.createElement("button");
+    b.className = "face " + cls + (active ? " is-active" : "");
+    b.dataset.tip = tip;
+    b.setAttribute("aria-label", tip);
+    b.setAttribute("aria-pressed", String(active));
+    const pic = document.createElement("i");
+    if (image) pic.style.backgroundImage = `url("${image}")`;
+    else { pic.textContent = ([...name.replace(/[^\p{L}\p{N}]/gu, "")][0] || "?").toUpperCase(); pic.className = "is-letter"; }
+    b.appendChild(pic);
+    if (active) { const s = document.createElement("span"); s.textContent = name; b.appendChild(s); }
+    b.onclick = () => { pick(); redraw(); };
+    to.appendChild(b);
+  };
+  const more = (to, label, title, items, pick) => {
+    const b = document.createElement("button");
+    b.className = "chip chip-more";
+    b.textContent = label;
+    b.setAttribute("aria-haspopup", "menu");
+    b.onclick = async () => {
+      const item = await showMenu(title, items, b, "is-card");
+      if (item) { pick(item.value); redraw(); }
+    };
+    to.appendChild(b);
+  };
+  const clipsWord = (n) => n + " " + plural(n, "клип", "клипа", "клипов");
+
   chip("Все", !gameFilter && !favOnly && !tagFilter && !friendFilter, "", () => { gameFilter = ""; favOnly = false; tagFilter = ""; friendFilter = ""; });
   if (hasFav) chip("★ Избранное", favOnly, "chip-fav", () => { favOnly = !favOnly; });
-  if (games.length >= 2) games.forEach((g) => chip(g, g === gameFilter, "", () => { gameFilter = g === gameFilter ? "" : g; }));
-  friends.forEach((n) => chip("с кем: " + n, n === friendFilter, "chip-friend", () => { friendFilter = n === friendFilter ? "" : n; }));
-  tags.forEach((t) => chip("#" + t, t === tagFilter, "chip-tag", () => { tagFilter = t === tagFilter ? "" : t; }));
+  if (games.length >= 2) {
+    // значками — игры, у которых он есть; браузер, программы, аниме и редкое — списком под «Другое»
+    const shown = games.filter((g) => art.games[g]).slice(0, GAME_CHIPS);
+    if (gameFilter && !shown.includes(gameFilter)) shown.push(gameFilter);
+    const rest = games.filter((g) => !shown.includes(g));
+    const g = group("Игры");
+    shown.forEach((name) => face(g, { name, tip: name + " · " + clipsWord(count.get(name)), image: art.games[name], active: name === gameFilter,
+      cls: "face-game", pick: () => { gameFilter = name === gameFilter ? "" : name; } }));
+    if (rest.length) more(g, shown.length ? "Другое · " + rest.length : "Выбрать · " + rest.length, "Игры и программы",
+      rest.map((name) => ({ label: name + " · " + count.get(name), value: name })), (v) => { gameFilter = v; });
+  }
+  if (friends.length) {
+    const shown = friends.filter((f, i) => i < FRIEND_CHIPS || f.key === friendFilter);
+    const rest = friends.filter((f) => !shown.includes(f));
+    const g = group("С кем");
+    shown.forEach((f) => {
+      const old = [...f.names].filter((n) => n !== f.name);
+      face(g, { name: f.name, tip: f.name + (old.length ? " (раньше " + old.join(", ") + ")" : "") + " · " + clipsWord(f.n), image: f.image,
+        active: f.key === friendFilter, cls: "face-friend", pick: () => { friendFilter = f.key === friendFilter ? "" : f.key; } });
+    });
+    if (rest.length) more(g, "+" + rest.length, "С кем", rest.map((f) => ({ label: f.name + " · " + f.n, value: f.key })), (v) => { friendFilter = v; });
+  }
+  if (tags.length) {
+    const g = group("Теги");
+    tags.forEach((t) => g.appendChild(chip("#" + t, t === tagFilter, "chip-tag", () => { tagFilter = t === tagFilter ? "" : t; })));
+  }
 }
 
 function renderClips() {
@@ -523,7 +621,7 @@ function renderClips() {
   grid.innerHTML = "";
   const shown = clips.filter((c) => (!gameFilter || topicOf(c) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
-    && (!friendFilter || friendsOf(c).includes(friendFilter))
+    && (!friendFilter || friendsOf(c).some((n) => friendKey(n) === friendFilter))
     && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
       || fmtDate(c.mtime).includes(query) || (c.show || "").toLowerCase().includes(query) || (c.label || "").toLowerCase().includes(query)
       || shownGame(c).toLowerCase().includes(query) || (c.tags || []).some((t) => t.toLowerCase().includes(query))
@@ -774,6 +872,7 @@ async function loadClips() {
   clips = (await api.list_clips()) || [];
   renderChips();
   renderClips();
+  loadArt();
   renderSpace();
   loadTrash();
   if ($("view-montage").classList.contains("is-active")) mvRenderBin();

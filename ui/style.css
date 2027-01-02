@@ -276,6 +276,24 @@ select { padding-right: 6px; max-width: 320px; }
   border-radius: 999px;
 }
 .chip.is-active { background: var(--black); color: var(--yellow); }
+.chips { align-items: center; }
+.chip-group { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-right: 12px; }
+.chip-title { font-weight: 800; font-size: 13px; }
+.chip-more { border-style: dotted; }
+/* фильтр картинкой: значок игры или аватарка друга */
+.face { position: relative; display: flex; align-items: center; gap: 8px; height: 44px; padding: 0; border: 3px solid var(--black); background: var(--black); color: var(--yellow); font-weight: 700; }
+.face i { width: 38px; height: 38px; flex: none; background: var(--white) center / cover no-repeat; font-style: normal; }
+.face i.is-letter { display: grid; place-items: center; background: var(--black); color: var(--yellow); font-size: 18px; font-weight: 800; }
+.face-game, .face-game i { border-radius: 9px; }
+.face-game i { border-radius: 6px; }
+.face-friend, .face-friend i { border-radius: 999px; }
+.face span { padding-right: 14px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.face:not(.is-active):hover { transform: translateY(-2px); }
+.face::after {
+  content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 7px); z-index: 20; width: max-content; max-width: 260px;
+  background: var(--black); color: var(--white); padding: 4px 10px; font-size: 13px; text-align: left; pointer-events: none; visibility: hidden;
+}
+.face:hover::after, .face:focus-visible::after { visibility: visible; }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 30px 26px; padding: 4px 8px 20px 2px; }
 .card { position: relative; }

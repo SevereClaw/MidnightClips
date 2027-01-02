@@ -11,12 +11,14 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 from . import APP_NAME, __version__
 
 DETECTABLE_URL = "https://discord.com/api/v9/applications/detectable"
+APP_URL = "https://discord.com/api/v9/applications/%s/rpc"
 STEAM_APPS_URL = "https://api.steampowered.com/ICommunityService/GetApps/v1/?"
 DISCORD_ICON = "https://cdn.discordapp.com/app-icons/%s/%s.png?size=256"
 STEAM_ICON = "https://shared.fastly.steamstatic.com/community_assets/images/apps/%s/%s.jpg"
@@ -40,15 +42,23 @@ def _icon_of(app):
     return app.get("icon_hash") or app.get("icon") or ""
 
 
+def name_key(title):
+    """«Garry's Mod» → «garrysmod»: названия сравниваются без пробелов, знаков и регистра."""
+    return "".join(c for c in str(title or "").lower() if c.isalnum())
+
+
 def index_detectable(apps):
     """Из списка Discord: {"exe": {имя exe: [(хвост пути, id, значок), …]}, "steam": {id: номер в Steam},
-    "icon_by_steam": {номер в Steam: (id, значок)}}.
+    "icon_by_steam": {номер в Steam: (id, значок)}, "name": {название без пробелов и знаков: (id, значок)}}.
     В списке Discord «>hl2.exe» значит «ровно это имя», «win64/gmod.exe» — конец пути к программе."""
-    by_exe, steam, by_steam = {}, {}, {}
+    by_exe, steam, by_steam, by_name = {}, {}, {}, {}
     for app in apps or []:
         app_id, icon = str(app.get("id") or ""), str(_icon_of(app))
         if not app_id:
             continue
+        for title in [app.get("name")] + list(app.get("aliases") or []):
+            if name_key(title):
+                by_name.setdefault(name_key(title), (app_id, icon))
         for ex in app.get("executables") or []:
             if ex.get("os") not in (None, "win32"):
                 continue
@@ -60,7 +70,7 @@ def index_detectable(apps):
                 steam.setdefault(app_id, str(sku["id"]))
                 if icon:
                     by_steam.setdefault(str(sku["id"]), (app_id, icon))
-    return {"exe": by_exe, "steam": steam, "icon_by_steam": by_steam}
+    return {"exe": by_exe, "steam": steam, "icon_by_steam": by_steam, "name": by_name}
 
 
 def _pick(index, exe, path):
@@ -156,6 +166,17 @@ def steam_icon_hash(appid, dirs):
     return ""
 
 
+def app_icon_online(app_id):
+    """Значок из карточки приложения Discord: у части игр (Roblox) в общем списке его нет."""
+    try:
+        icon = str(json.loads(_get(APP_URL % app_id, timeout=10).decode("utf-8")).get("icon") or "")
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise
+        return ""
+    return DISCORD_ICON % (app_id, icon) if re.fullmatch(r"(?:a_)?[0-9a-f]{32}", icon) else ""
+
+
 def steam_icon_online(appid):
     q = urllib.parse.urlencode({"appids[0]": appid})
     data = json.loads(_get(STEAM_APPS_URL + q, timeout=10).decode("utf-8"))
@@ -238,12 +259,15 @@ class GameArt:
             if time.time() - os.path.getmtime(file) < LIST_AGE:
                 with open(file, encoding="utf-8") as f:
                     apps = json.load(f)
+                if apps and not any("name" in a for a in apps):
+                    apps = None            # кэш прежней версии программы — без названий
         except (OSError, ValueError):
             pass
         if apps is None:
             try:
                 apps = json.loads(_get(DETECTABLE_URL, timeout=30).decode("utf-8"))
-                small = [{"id": a.get("id"), "icon": _icon_of(a), "executables": a.get("executables"),
+                small = [{"id": a.get("id"), "icon": _icon_of(a), "name": a.get("name"),
+                          "aliases": a.get("aliases"), "executables": a.get("executables"),
                           "third_party_skus": a.get("third_party_skus")} for a in apps
                          if a.get("executables") or a.get("third_party_skus")]
                 with open(file, "w", encoding="utf-8") as f:
@@ -258,6 +282,27 @@ class GameArt:
                     apps = []
         self._index = index_detectable(apps)
         return self._index
+
+    def find_title(self, title, folder=""):
+        """Значок по названию игры из галереи: сама игра может быть уже удалена с компьютера. folder — папка клипов:
+        в ней прежнее название или имя программы («Roblox Player Beta» → RobloxPlayerBeta.exe)."""
+        index = self.detectable()
+        for text in (title, folder):
+            got = index["name"].get(name_key(text))
+            if not got and text:
+                got = (_pick(index, str(text).replace(" ", "") + ".exe", "") or (0, 0, 0))[1:]
+            if not got or not got[0]:
+                continue
+            if got[1]:
+                return DISCORD_ICON % tuple(got)
+            url = app_icon_online(got[0])
+            if url:
+                return url
+            appid = index["steam"].get(got[0])
+            icon = steam_icon_online(appid) if appid else ""
+            if icon:
+                return STEAM_ICON % (appid, icon)
+        return ""
 
     def find(self, exe, path=""):
         """Номер игры в Steam — из её папки или из списка Discord; по нему значок Steam (он точно открывается
