@@ -242,6 +242,13 @@
             <option value="20">Высокое — 20 Мбит/с</option><option value="35">Очень высокое — 35 Мбит/с</option>
             <option value="50">Для 120+ кадров — 50 Мбит/с</option><option value="80">Максимальное — 80 Мбит/с</option>
           </select></label>
+        <label class="row" data-find="заставка интро аватарка персонаж шинри shinri"><span>Мини-заставка в начале клипа
+          <small>Первые 4 секунды клипа или записи в углу видео — ваша аватарка и имя из Discord, название игры, а на Shinri Trial и персонаж. Поверх самой игры ничего не показывается. Клип сохраняется на несколько секунд дольше</small>
+          <small class="presence-note" id="introNote" hidden></small></span>
+          <input type="checkbox" data-key="intro"></label>
+        <label class="row" data-find="шинри триал персонаж"><span>UID на Shinri Trial
+          <small>Нужен, чтобы узнать персонажа по истории матчей на shinrireviews.com. Если стоит Shinri Tracker, номер возьмётся из него сам. Персонажа не будет, если история на сайте скрыта или матч туда не попал</small></span>
+          <input type="text" data-key="shinri_id" placeholder="возьмётся у трекера" spellcheck="false"></label>
         <details class="more">
           <summary>Дополнительно<small>Формат, цвет, кодировщик, способ захвата, курсор</small></summary>
         <label class="row"><span>Формат видео

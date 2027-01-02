@@ -205,6 +205,7 @@ class Recorder:
         self.fps_real = None              # сколько кадров в секунду реально успевает записываться
         self.fps_target = 0
         self.slow = False                 # захват не успевает за выбранной частотой
+        self.decorate = None              # decorate(файл, игра, [начало, конец], названия дорожек) — заставка на готовый клип
         self.session_ending = lambda: False   # компьютер выключается: новых программ не запускать
 
         os.makedirs(work_dir, exist_ok=True)
@@ -562,6 +563,12 @@ class Recorder:
     def finish_unsaved(self):
         """Записи, которые прервало выключение компьютера, — в обычные mp4."""
         folder = glob.escape(self.cfg.clips_dir())
+        for left in glob.glob(os.path.join(folder, "*.intro.tmp")) + glob.glob(os.path.join(folder, "*", "*.intro.tmp")):
+            try:   # программу закрыли, пока делалась заставка; сам клип при этом цел
+                if time.time() - os.path.getmtime(left) > 3600:
+                    self._remove(left)
+            except OSError:
+                pass
         for src in glob.glob(os.path.join(folder, "*" + UNFINISHED)) + glob.glob(os.path.join(folder, "*", "*" + UNFINISHED)):
             out_path = src[:-len(UNFINISHED)] + ".mp4"
             try:
@@ -1835,11 +1842,21 @@ class Recorder:
             out_path = self._output_path(title, "Клип")
             ok = self._mux(chosen, out_path, skip)
         if ok:
-            self.on_event("saved", {"path": out_path, "kind": "clip", "seconds": length,
-                                    "markers": self._markers_for(out_path, pressed), "span": self._span(out_path, pressed)})
+            self._emit_saved(out_path, "clip", title, length, pressed)
         else:
             self._remove(out_path)
             self.on_event("error", {"text": self._save_error(chosen, "не получилось сохранить клип")})
+
+    def _emit_saved(self, out_path, kind, title, seconds, pressed):
+        """Файл готов: положить заставку (если включена) и сообщить программе."""
+        span = self._span(out_path, pressed)
+        markers = self._markers_for(out_path, pressed)
+        if self.decorate and not self._stop.is_set() and not self.session_ending():
+            try:
+                self.decorate(out_path, title, span or [pressed - seconds, pressed], self._track_titles())
+            except Exception as exc:   # заставка — украшение: без неё клип остаётся как был
+                self._log("заставка: %s" % exc)
+        self.on_event("saved", {"path": out_path, "kind": kind, "seconds": seconds, "markers": markers, "span": span})
 
     def _finish_recording(self, wait_next=True, exclude_prefix=None):
         first, title = self._rec_first, self._rec_title
@@ -1863,8 +1880,11 @@ class Recorder:
         self.on_event("recording", {"on": False})
         self._emit_state()
         if ok:
-            self.on_event("saved", {"path": out_path, "kind": "recording", "seconds": len(chosen) * SEGMENT,
-                                    "markers": self._markers_for(out_path, pressed), "span": self._span(out_path, pressed)})
+            args = (out_path, "recording", title, len(chosen) * SEGMENT, pressed)
+            if wait_next:
+                self._emit_saved(*args)
+            else:   # вызвано из потока захвата: пока делается заставка, он не должен стоять
+                threading.Thread(target=self._emit_saved, args=args, daemon=True, name="intro").start()
         else:
             if out_path:
                 self._remove(out_path)

@@ -151,6 +151,10 @@ jobs:
         run: python tests/test_gameart.py
         env:
           PYTHONUTF8: "1"
+      - name: Проверить мини-заставку в начале клипа
+        run: python tests/test_intro.py
+        env:
+          PYTHONUTF8: "1"
       - name: Проверить связь со Steal Your Voice
         run: python tests/test_syv_win.py
         env:
