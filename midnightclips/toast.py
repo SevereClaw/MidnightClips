@@ -92,6 +92,7 @@ class Toast(threading.Thread):
         self.menu_frames = [0, 0]   # для проверки: кадров за появление и за исчезновение меню
         self.menu_alive = False  # окно меню ещё на экране (в том числе пока закрывается)
         self.menu_grab = False   # клавиши меню берутся перехватом, а фокус остаётся у игры
+        self.menu_keys = None    # для проверки: перехват клавиш последнего меню
         self.menu_stole_focus = False   # для проверки: меню стало активным окном (так быть не должно)
         self.menu_mouse = False  # мышь у меню (игра её не получает), курсор меню рисуется сам
         self.menu_cursor = None  # для проверки: где курсор меню (x, y) от угла меню
@@ -958,7 +959,7 @@ class Toast(threading.Thread):
                 # выкидывает на рабочий стол. Клавиши меню берём перехватом — игра их не получит.
                 grab = KeyGrab(lambda keysym, char: self._queue.put(("menu_key", keysym, char)))
                 if grab.begin():
-                    menu["grab"] = grab
+                    menu["grab"] = self.menu_keys = grab
                 else:
                     self.errors.append("перехват клавиш меню не встал — меню возьмёт фокус")
                     grab = None
@@ -1025,6 +1026,8 @@ class Toast(threading.Thread):
 
         def poll():
             self.polls += 1
+            if menu["grab"] is not None:
+                menu["grab"].alive()   # меню отвечает — переключение окон остаётся закрытым
             try:
                 poll_items()
             finally:   # что бы ни случилось с одним пунктом, очередь разбирается дальше
