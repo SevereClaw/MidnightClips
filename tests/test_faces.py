@@ -32,6 +32,8 @@ def call(token, method, path, body=None, timeout=10):
 
 def get(url, timeout=0):
     asked.append(url)
+    if url == gameart.APP_URL % "71":      # в списке значка нет — он в карточке приложения
+        return b'{"icon": "%s"}' % (b"c" * 32)
     buf = io.BytesIO()
     Image.new("RGB", (256, 256), "red").save(buf, "PNG")
     return buf.getvalue()
@@ -43,7 +45,7 @@ def main():
     art = gameart.GameArt(root)
     art._index = gameart.index_detectable([
         {"id": "70", "name": "Garry's Mod", "icon_hash": "gm"},
-        {"id": "71", "name": "Roblox", "icon_hash": "rb", "executables": [{"name": "robloxplayerbeta.exe", "os": "win32"}]}])
+        {"id": "71", "name": "Roblox", "icon_hash": "", "executables": [{"name": "robloxplayerbeta.exe", "os": "win32"}]}])
     found, token = [], ["t"]
     f = faces.Faces(root, root, art, lambda: token[0], on_found=lambda: found.append(1))
 

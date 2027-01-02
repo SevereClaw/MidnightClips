@@ -11,12 +11,14 @@ import os
 import re
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 
 from . import APP_NAME, __version__
 
 DETECTABLE_URL = "https://discord.com/api/v9/applications/detectable"
+APP_URL = "https://discord.com/api/v9/applications/%s/rpc"
 STEAM_APPS_URL = "https://api.steampowered.com/ICommunityService/GetApps/v1/?"
 DISCORD_ICON = "https://cdn.discordapp.com/app-icons/%s/%s.png?size=256"
 STEAM_ICON = "https://shared.fastly.steamstatic.com/community_assets/images/apps/%s/%s.jpg"
@@ -164,6 +166,17 @@ def steam_icon_hash(appid, dirs):
     return ""
 
 
+def app_icon_online(app_id):
+    """Значок из карточки приложения Discord: у части игр (Roblox) в общем списке его нет."""
+    try:
+        icon = str(json.loads(_get(APP_URL % app_id, timeout=10).decode("utf-8")).get("icon") or "")
+    except urllib.error.HTTPError as e:
+        if e.code == 429:
+            raise
+        return ""
+    return DISCORD_ICON % (app_id, icon) if re.fullmatch(r"(?:a_)?[0-9a-f]{32}", icon) else ""
+
+
 def steam_icon_online(appid):
     q = urllib.parse.urlencode({"appids[0]": appid})
     data = json.loads(_get(STEAM_APPS_URL + q, timeout=10).decode("utf-8"))
@@ -282,6 +295,9 @@ class GameArt:
                 continue
             if got[1]:
                 return DISCORD_ICON % tuple(got)
+            url = app_icon_online(got[0])
+            if url:
+                return url
             appid = index["steam"].get(got[0])
             icon = steam_icon_online(appid) if appid else ""
             if icon:
