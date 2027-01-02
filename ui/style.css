@@ -288,6 +288,7 @@ select { padding-right: 6px; max-width: 320px; }
 .face-game i { border-radius: 6px; }
 .face-friend, .face-friend i { border-radius: 999px; }
 .face span { padding-right: 14px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.face:hover, .face:focus-visible { z-index: 20; }   /* подсказка — поверх соседних картинок и клипов */
 .face:not(.is-active):hover { transform: translateY(-2px); }
 .face::after {
   content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 7px); z-index: 20; width: max-content; max-width: 260px;

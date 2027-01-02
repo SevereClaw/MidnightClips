@@ -60,7 +60,7 @@ const demoApi = {
   gallery_art: async (names, games) => {
     const pic = (hue, text) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 96 96'><rect width='96' height='96' fill='hsl(${hue},60%,45%)'/><text x='48' y='66' font-size='52' text-anchor='middle' fill='white'>${text}</text></svg>`);
     const people = Object.fromEntries(names.map((n, i) => [n, { id: n === "Лёша" ? "" : String(i + 1), image: n === "Лёша" ? "" : pic(i * 97, "☺") }]));
-    return { people, games: Object.fromEntries(Object.keys(games).map((g, i) => [g, /firefox|стол|ДжоДжо/.test(g) ? "" : pic(i * 61 + 200, "★")])) };
+    return { people, games: Object.fromEntries(Object.keys(games).map((g, i) => [g, /firefox|стол|ДжоДжо/.test(g) ? "" : /^(hl2|Half)/.test(g) ? pic(30, "λ") : pic(i * 61 + 200, "★")])) };
   },
   clip_wave: async () => ({ peaks: Array.from({ length: 800 }, (_, i) => Math.max(0, Math.min(1, 0.35 + 0.25 * Math.sin(i / 17) + (i % 97 < 6 ? 0.5 : 0)
     + ((i > 230 && i < 262) || (i > 540 && i < 590) ? 0.4 : 0) + Math.random() * 0.15))) }),   // выстрелы и два места, где кричали
@@ -498,19 +498,34 @@ let art = { people: {}, games: {} };   // аватарки друзей и зн�
 // Один человек мог сменить имя: имена с одним номером Discord — одна аватарка.
 function friendKey(name) { const a = art.people[name]; return a && a.id ? "#" + a.id : name; }
 
+// Одна игра под разными подписями («Garry's Mod» и своя подпись у её клипов) — один значок.
+function gameKey(topic) {
+  const image = art.games[topic];
+  return image ? Object.keys(art.games).find((t) => art.games[t] === image) : topic;
+}
+
 async function loadArt() {
   const names = [...new Set(clips.flatMap(friendsOf))], games = {};
   clips.forEach((c) => { const t = topicOf(c); if (t && !games[t]) games[t] = c.game || ""; });
   const before = friendFilter && Object.keys(art.people).concat(names).find((n) => friendKey(n) === friendFilter);
   art = (await api.gallery_art(names, games)) || art;
   if (before) friendFilter = friendKey(before);
+  if (gameFilter) gameFilter = gameKey(gameFilter);
   renderChips();
-  if (friendFilter) renderClips();   // у друга мог найтись номер — а с ним и клипы под прежним именем
+  if (friendFilter || gameFilter) renderClips();   // у друга мог найтись номер — а с ним и клипы под прежним именем
 }
 
 function renderChips() {
   const count = new Map();   // игра или что смотрели → сколько клипов
-  clips.forEach((c) => { const t = topicOf(c); if (t) count.set(t, (count.get(t) || 0) + 1); });
+  const titles = new Map();  // она же → {подпись: сколько клипов}
+  clips.forEach((c) => {
+    const t = topicOf(c), key = t && gameKey(t);
+    if (!t) return;
+    count.set(key, (count.get(key) || 0) + 1);
+    const own = titles.get(key) || titles.set(key, {}).get(key);
+    own[t] = (own[t] || 0) + 1;
+  });
+  const titlesOf = (key) => Object.keys(titles.get(key)).sort((a, b) => titles.get(key)[b] - titles.get(key)[a]);   // частая — первой
   const games = [...count.keys()].sort((a, b) => count.get(b) - count.get(a) || a.localeCompare(b, "ru"));
   const tags = [...new Set(clips.flatMap((c) => c.tags || []))].sort((a, b) => a.localeCompare(b, "ru"));
   const hasFav = clips.some((c) => c.favorite);
@@ -593,10 +608,10 @@ function renderChips() {
     if (gameFilter && !shown.includes(gameFilter)) shown.push(gameFilter);
     const rest = games.filter((g) => !shown.includes(g));
     const g = group("Игры");
-    shown.forEach((name) => face(g, { name, tip: name + " · " + clipsWord(count.get(name)), image: art.games[name], active: name === gameFilter,
+    shown.forEach((name) => face(g, { name: titlesOf(name)[0], tip: titlesOf(name).join(", ") + " · " + clipsWord(count.get(name)), image: art.games[name], active: name === gameFilter,
       cls: "face-game", pick: () => { gameFilter = name === gameFilter ? "" : name; } }));
     if (rest.length) more(g, shown.length ? "Другое · " + rest.length : "Выбрать · " + rest.length, "Игры и программы",
-      rest.map((name) => ({ label: name + " · " + count.get(name), value: name })), (v) => { gameFilter = v; });
+      rest.map((name) => ({ label: titlesOf(name)[0] + " · " + count.get(name), value: name })), (v) => { gameFilter = v; });
   }
   if (friends.length) {
     const shown = friends.filter((f, i) => i < FRIEND_CHIPS || f.key === friendFilter);
@@ -619,7 +634,7 @@ function renderClips() {
   const query = $("search").value.trim().toLowerCase();
   const grid = $("grid");
   grid.innerHTML = "";
-  const shown = clips.filter((c) => (!gameFilter || topicOf(c) === gameFilter)
+  const shown = clips.filter((c) => (!gameFilter || gameKey(topicOf(c)) === gameFilter)
     && (!favOnly || c.favorite) && (!tagFilter || (c.tags || []).includes(tagFilter))
     && (!friendFilter || friendsOf(c).some((n) => friendKey(n) === friendFilter))
     && (!query || c.name.toLowerCase().includes(query) || clipName(c).toLowerCase().includes(query)
