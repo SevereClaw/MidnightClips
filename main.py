@@ -268,8 +268,8 @@ class App:
         иначе (статус выключен или на экране не игра) — спросить самим, пока не ответит."""
         time.sleep(15)
         while not self.quitting:
-            app_id = str(self.cfg["discord_app_id"] or "").strip()
-            if self.cfg["intro"] and app_id and not self.profile.fresh and self.presence.waiting:
+            app_id = self.cfg.discord_app()
+            if self.cfg["intro"] and not self.profile.fresh and self.presence.waiting:
                 try:
                     self.profile.remember(presence.who(app_id))
                 except Exception as exc:
@@ -318,10 +318,8 @@ class App:
             return "с форматом HEVC заставка не делается — выберите H.264 ниже, в «Дополнительно»"
         if self.profile.name:
             text = "в заставке — " + self.profile.name
-        elif str(self.cfg["discord_app_id"] or "").strip():
-            text = "имя и аватарка появятся, когда откроете Discord"
         else:
-            text = "для имени и аватарки подключите бота или впишите Application ID в разделе «Discord»"
+            text = "имя и аватарка появятся, когда откроете Discord"
         uid = shinri._uid(self.cfg["shinri_id"]) or shinri.tracker_uid()[0]
         return text + ("; UID на Shinri Trial — %s" % uid if uid else "")
 
@@ -330,8 +328,6 @@ class App:
         cfg = self.cfg
         if not cfg["discord_presence"]:
             return ""
-        if not str(cfg["discord_app_id"] or "").strip():
-            return "нужен бот — подключите его ниже (его имя будет в статусе: «Играет в …»), или впишите Application ID"
         if self.recorder.state != "on":
             return "покажется, когда идёт захват"
         if self.presence.waiting:
@@ -379,9 +375,9 @@ class App:
     def update_presence(self):
         """Статус в Discord: «Клипаю Dying Light 2», пока идёт игра, «Записываю …», пока идёт запись."""
         cfg, rec, play = self.cfg, self.recorder, self._play
-        app_id = str(cfg["discord_app_id"] or "").strip()
+        app_id = cfg.discord_app()
         act = None
-        if cfg["discord_presence"] and app_id and rec.state == "on":
+        if cfg["discord_presence"] and rec.state == "on":
             act = presence.activity_for(
                 play["game"] if play else "", rec.recording_since, play["since"] if play else None,
                 play["clips"] if play else 0, int(cfg["buffer_seconds"]), bool(cfg["buffer_enabled"]),

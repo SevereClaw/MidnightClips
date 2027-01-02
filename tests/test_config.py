@@ -34,6 +34,15 @@ def spoil(path, data):
         f.write(data)
 
 
+def shared_app():
+    cfg = Config(os.path.join(tempfile.mkdtemp(prefix="mc_cfg_"), "settings.json"))
+    assert cfg.discord_app() == config.SHARED_DISCORD_APP and config.SHARED_DISCORD_APP.isdigit()
+    cfg.update({"discord_app_id": " 1234567890123456789 "})
+    assert cfg.discord_app() == "1234567890123456789", "свой номер важнее общего"
+    cfg.update({"discord_app_id": ""})
+    assert cfg.discord_app() == config.SHARED_DISCORD_APP
+
+
 def restored():
     for data in BAD + (None,):
         path, backup = fresh()
@@ -121,7 +130,7 @@ def failed_write():
 
 
 if __name__ == "__main__":
-    for check in (restored, lost, spoiled_backup, old_version, locked, failed_write):
+    for check in (shared_app, restored, lost, spoiled_backup, old_version, locked, failed_write):
         check()
         print(check.__name__, "ok", flush=True)
     print("ВСЁ ПРОШЛО")

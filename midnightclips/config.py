@@ -37,6 +37,9 @@ def default_clips_dir():
     return os.path.join(os.path.expanduser("~"), "Videos", APP_NAME)
 
 
+# Общее приложение «MidnightClips» в Discord: номер не секретный, людям не нужно создавать своё.
+SHARED_DISCORD_APP = "1537384932320608336"
+
 DEFAULTS = {
     "clips_dir": "",            # пусто = Видео/MidnightClips
     "buffer_enabled": True,     # постоянная запись в буфер повтора
@@ -102,7 +105,7 @@ DEFAULTS = {
     "discord_presence": True,   # статус в Discord: «Играет в MidnightClips — Клипаю Dying Light 2»
     "intro": True,              # мини-заставка в начале клипа: аватарка, имя, игра (а на Shinri Trial — персонаж)
     "shinri_id": "",            # UID на Shinri Trial; пусто — из настроек Shinri Tracker
-    "discord_app_id": "",       # Application ID приложения «MidnightClips» в Discord Developer Portal
+    "discord_app_id": "",       # свой Application ID для статуса; пусто — общее приложение SHARED_DISCORD_APP
     "cloud_mode": "big",        # ссылка вместо файла: off — никогда, big — если файл больше предела, always — всегда
     "cloud_service": "",        # куда загружать: catbox — catbox.moe без настройки, own — своё хранилище; пусто — не выбрано
     "cloud_endpoint": "",       # адрес хранилища S3 (у R2: https://<id аккаунта>.r2.cloudflarestorage.com)
@@ -182,6 +185,10 @@ class Config:
 
     def __getitem__(self, key):
         return self.data[key]
+
+    def discord_app(self):
+        """От имени какого приложения статус в Discord: своего, если номер вписан, иначе — общего."""
+        return str(self.data["discord_app_id"] or "").strip() or SHARED_DISCORD_APP
 
     def clips_dir(self):
         """Папка клипов. Если выбранная недоступна (флешку или диск отключили) — клипы временно

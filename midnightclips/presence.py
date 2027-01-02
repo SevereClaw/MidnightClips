@@ -3,7 +3,7 @@
 Связь — с Discord, запущенным на этом же компьютере, через его локальный канал discord-ipc-N
 (на Windows — именованный канал \\\\.\\pipe\\discord-ipc-0). В интернет отсюда ничего не уходит.
 Название «MidnightClips» и значок берутся из приложения в Discord Developer Portal, чей номер (Application ID)
-лежит в настройке discord_app_id. Когда программа закрывается, Discord сам убирает статус."""
+вшит в программу (config.SHARED_DISCORD_APP); свой можно вписать в настройке discord_app_id. Когда программа закрывается, Discord сам убирает статус."""
 import json
 import os
 import socket
