@@ -161,12 +161,24 @@ class Ipc:
         self._pipe = self._sock = None
 
 
+def who(client_id, folder=None):
+    """Кто сейчас в Discord на этом компьютере (поле user из READY) — без показа статуса. None — не узнать."""
+    ipc = Ipc(client_id, folder)
+    try:
+        return (ipc.connect().get("data") or {}).get("user")
+    except (OSError, ValueError):
+        return None
+    finally:
+        ipc.close()
+
+
 class Presence:
     """Держит в Discord тот статус, который сейчас нужен. set() — что показывать (None — ничего),
     отправляет фоновый поток: не чаще раза в MIN_GAP секунд, сам переподключается к Discord."""
 
-    def __init__(self, log=None, folder=None):
+    def __init__(self, log=None, folder=None, on_user=None):
         self._log = log or (lambda text: None)
+        self._on_user = on_user or (lambda user: None)   # Discord назвал пользователя (ответ READY)
         self.folder = folder
         self._want = None          # (номер приложения, статус) или None
         self._shown = None         # что сейчас показано
@@ -245,7 +257,7 @@ class Presence:
                 return
             ipc = Ipc(client_id, self.folder)
             try:
-                ipc.connect()
+                ready = ipc.connect()
             except ValueError as e:
                 self.note = "Discord не знает приложения %s" % client_id
                 self._say("id:" + client_id, "статус Discord: %s (%s)" % (self.note, e))
@@ -262,6 +274,7 @@ class Presence:
                 return
             self._ipc = ipc
             self._say("ok:" + client_id, "статус Discord: подключено")
+            threading.Thread(target=self._on_user, args=((ready.get("data") or {}).get("user"),), daemon=True).start()
         if now - self._last_send < MIN_GAP:
             return   # следующая попытка — на следующем круге (раз в секунду)
         self._last_send = now

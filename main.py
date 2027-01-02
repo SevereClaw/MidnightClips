@@ -4,6 +4,7 @@ import os
 import shutil
 import sys
 import subprocess
+import tempfile
 import threading
 import time
 
@@ -24,6 +25,7 @@ from midnightclips import tools as clip_tools
 from midnightclips import games
 from midnightclips import presence
 from midnightclips import gameart
+from midnightclips import intro, shinri
 from midnightclips.games import date_text, nice_game, short_clip_name
 from midnightclips.tools import ClipTools
 from midnightclips.updater import REPO, Updater
@@ -105,6 +107,8 @@ class App:
         games.load(data_dir())                # названия игр, которые программа уже узнала (из Steam и т.п.)
         self._games_asked = set()             # чьё название уже искали
         self.presence = presence.Presence(log=lambda text: self.recorder._log(text))   # «Клипаю …» в Discord
+        self.profile = intro.Profile(cache_dir(), log=lambda text: self.recorder._log(text))   # имя и аватарка для заставки
+        self.presence._on_user = self.profile.remember
         self._play = None                     # какая игра сейчас идёт: с каких пор и сколько клипов из неё
         self._front_exe = ""                  # exe игры, которую последней видели на экране
         self.art = gameart.GameArt(cache_dir(), log=lambda text: self.recorder._log(text),
@@ -117,6 +121,7 @@ class App:
             self.cfg, self.ffmpeg, os.path.join(cache_dir(), "buffer"), self.log_path,
             self.on_event, winutil.monitors, self.overlay_diag, find_engine(self.res), winutil.find_window,
             winutil.detect_game)
+        self.recorder.decorate = self.add_intro   # мини-заставка в начале клипа
         self.recorder.session_ending = winutil.session_ending
         self.session = winutil.SessionWatch(self.on_session_ask, self.on_session_end, self.on_session_kept)
         self._cut_recording = None   # запись, сохранённая перед выключением компьютера
@@ -237,6 +242,7 @@ class App:
         threading.Thread(target=self.syv_mic_loop, daemon=True, name="syv-mic").start()
         threading.Thread(target=self.activity_loop, daemon=True, name="activity").start()
         self.presence.start()
+        threading.Thread(target=self.profile_loop, daemon=True, name="profile").start()
         if self.cfg.state != config.OK:
             threading.Thread(target=self.on_settings_trouble, args=(self.cfg.state,), daemon=True).start()
         threading.Thread(target=self.presence_app_from_bot, daemon=True, name="presence-app").start()
@@ -253,6 +259,68 @@ class App:
         if found and not str(self.cfg["discord_app_id"] or "").strip():
             self.cfg.update({"discord_app_id": found})
             self.update_presence()
+
+    def profile_loop(self):
+        """Имя и аватарка для заставки. Если статус в Discord показывается, он и так знакомится с Discord;
+        иначе (статус выключен или на экране не игра) — спросить самим, пока не ответит."""
+        time.sleep(15)
+        while not self.quitting:
+            app_id = str(self.cfg["discord_app_id"] or "").strip()
+            if self.cfg["intro"] and app_id and not self.profile.fresh and self.presence.waiting:
+                try:
+                    self.profile.remember(presence.who(app_id))
+                except Exception as exc:
+                    self.recorder._log("заставка: Discord: %s" % exc)
+            time.sleep(60)
+
+    def add_intro(self, path, title, span, track_titles):
+        """Мини-заставка на готовый клип: аватарка и имя из Discord, игра, а на Shinri Trial — персонаж.
+        Рисуется только в файле, поверх игры её не видно."""
+        if not self.cfg["intro"]:
+            return
+        summary = self.activity.summary(*span) or {}
+        game = summary.get("game") or ("" if summary.get("desk") else nice_game(os.path.splitext(title or "")[0]))
+        caption = game or summary.get("show") or "Запись экрана"
+        person, face = "", ""
+        if shinri.is_gmod(game) or shinri.is_gmod(title):
+            uid, site = shinri._uid(self.cfg["shinri_id"]), shinri.SITE
+            if not uid:
+                uid, site = shinri.tracker_uid()
+            if uid:
+                try:
+                    found = shinri.character(uid, site, *span)
+                    if found:
+                        person, face = found["name"], shinri.portrait(found["id"], cache_dir())
+                        caption = "Shinri Trial · " + (game or "Garry's Mod")
+                except (OSError, ValueError) as exc:
+                    self.recorder._log("заставка: персонаж на Shinri Trial не узнать: %s" % exc)
+        fd, card = tempfile.mkstemp(suffix=".png", prefix="mc_intro_")
+        os.close(fd)
+        try:
+            info = clip_tools.media_info(self.ffmpeg, path)
+            intro.draw_card(card, info["h"], self.profile.name, self.profile.avatar, caption, person, face,
+                            os.path.join(self.res, "assets", "icon.png"), info["w"])
+            intro.add(self.ffmpeg, path, card, info, track_titles)
+        finally:
+            try:
+                os.remove(card)
+            except OSError:
+                pass
+
+    def intro_note(self):
+        """Строка под выключателем заставки: чьё имя и чей персонаж в ней будут."""
+        if not self.cfg["intro"]:
+            return ""
+        if self.cfg["codec"] == "hevc":
+            return "с форматом HEVC заставка не делается — выберите H.264 ниже, в «Дополнительно»"
+        if self.profile.name:
+            text = "в заставке — " + self.profile.name
+        elif str(self.cfg["discord_app_id"] or "").strip():
+            text = "имя и аватарка появятся, когда откроете Discord"
+        else:
+            text = "для имени и аватарки подключите бота или впишите Application ID в разделе «Discord»"
+        uid = shinri._uid(self.cfg["shinri_id"]) or shinri.tracker_uid()[0]
+        return text + ("; UID на Shinri Trial — %s" % uid if uid else "")
 
     def presence_note(self):
         """Строка под выключателем статуса: что сейчас с ним."""
@@ -1461,6 +1529,7 @@ class Api:
         data["clips_free"] = storage.free_space(data["clips_dir_resolved"])
         data["moving"] = self._app.mover.busy
         data["presence_note"] = self._app.presence_note()
+        data["intro_note"] = self._app.intro_note()
         return data
 
     def presence_status(self):

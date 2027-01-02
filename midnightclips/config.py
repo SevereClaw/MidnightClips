@@ -100,6 +100,8 @@ DEFAULTS = {
     "discord_bot_token": "",    # токен своего бота Discord: показать серверы и каналы, вебхуки делаются сами
     "discord_limit_mb": 10,     # предел размера файла при сжатии и отправке
     "discord_presence": True,   # статус в Discord: «Играет в MidnightClips — Клипаю Dying Light 2»
+    "intro": True,              # мини-заставка в начале клипа: аватарка, имя, игра (а на Shinri Trial — персонаж)
+    "shinri_id": "",            # UID на Shinri Trial; пусто — из настроек Shinri Tracker
     "discord_app_id": "",       # Application ID приложения «MidnightClips» в Discord Developer Portal
     "cloud_mode": "big",        # ссылка вместо файла: off — никогда, big — если файл больше предела, always — всегда
     "cloud_service": "",        # куда загружать: catbox — catbox.moe без настройки, own — своё хранилище; пусто — не выбрано
