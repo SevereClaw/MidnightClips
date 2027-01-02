@@ -170,7 +170,6 @@ body.is-max .rz { display: none; }
     #555;
   background-size: 7px 9px;
   filter: contrast(1.2) grayscale(1);
-  animation: static .28s steps(4) infinite;
 }
 @keyframes static {
   0% { background-position: 0 0; } 25% { background-position: 13px -7px; }
@@ -182,14 +181,17 @@ body.is-max .rz { display: none; }
   display: flex; align-items: center; justify-content: center; gap: 8px;
   font-family: var(--display); font-size: 24px; font-style: italic;
 }
-.tv-rec .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--white); animation: blink 1s steps(2) infinite; }
+.tv-rec .dot { width: 14px; height: 14px; border-radius: 50%; background: var(--white); }
+/* мигает и шумит только то, что видно: невидимая анимация тоже заставляет перерисовывать окно без остановки */
+.tv[data-state="rec"] .tv-rec .dot { animation: blink 1s steps(2) infinite; }
+.tv[data-state="starting"] .tv-static, .tv[data-state="error"] .tv-static { animation: static .28s steps(4) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
 
 .tv[data-state="on"] .tv-bars { opacity: 1; }
 .tv[data-state="off"] .tv-static,
 .tv[data-state="starting"] .tv-static,
 .tv[data-state="error"] .tv-static { opacity: 1; }
-.tv[data-state="off"] .tv-static { animation-play-state: paused; opacity: .45; }
+.tv[data-state="off"] .tv-static { opacity: .45; }
 .tv[data-state="rec"] .tv-rec { opacity: 1; }
 
 .status {
@@ -288,6 +290,7 @@ select { padding-right: 6px; max-width: 320px; }
 .face-game i { border-radius: 6px; }
 .face-friend, .face-friend i { border-radius: 999px; }
 .face span { padding-right: 14px; max-width: 200px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.face:hover, .face:focus-visible { z-index: 20; }   /* подсказка — поверх соседних картинок и клипов */
 .face:not(.is-active):hover { transform: translateY(-2px); }
 .face::after {
   content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 7px); z-index: 20; width: max-content; max-width: 260px;
@@ -522,6 +525,7 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
   background: var(--yellow); border: 5px solid var(--black); box-shadow: 8px 8px 0 var(--black);
   padding: 10px 16px 12px; width: min(1700px, 100%); height: 100%; display: flex; flex-direction: column; gap: 9px;
 }
+body.is-watching .grid { visibility: hidden; }   /* под открытым клипом галерею не рисуем — видеокарте легче */
 .editor-head { display: flex; align-items: center; gap: 10px; }
 .editor-head h2 { font-family: var(--display); font-style: italic; font-size: 20px; margin: 0 6px; flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ed-nav { font-size: 20px; line-height: 1; padding: 5px 14px 8px; }
@@ -802,7 +806,7 @@ input.vol::-webkit-slider-thumb { -webkit-appearance: none; width: 16px; height:
   h1 { font-size: 42px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .tv-static, .tv-rec .dot, .flash, .job-bar.is-unknown i, .sends.is-busy .sends-logo { animation: none; }
+  .tv[data-state] .tv-static, .tv[data-state] .tv-rec .dot, .flash, .job-bar.is-unknown i, .sends.is-busy .sends-logo { animation: none; }
 }
 
 /* заголовок окна клипа: игра и время записи, имя файла — в подсказке */

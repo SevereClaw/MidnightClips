@@ -14,6 +14,7 @@ from .games import nice_clip_name, nice_game
 from .storage import TRASH_DIR
 
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+CALM = NO_WINDOW | 0x00004000 if sys.platform == "win32" else 0   # превью — с пониженным приоритетом
 VIDEO_EXT = (".mp4", ".mkv", ".mov", ".webm")
 # что ещё хранится о клипе: отметки, фразы друзей, игра на экране («game») или рабочий стол («desk»),
 # что смотрели в браузере или плеере («show»), кто был в Discord, своя подпись на превью («label»),
@@ -298,7 +299,7 @@ class Library:
                     [self.ffmpeg, "-hide_banner", "-y", "-ss", "1", "-i", path, "-frames:v", "1",
                      "-vf", "scale=400:-2", "-q:v", "5", jpg],
                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
-                    timeout=30, creationflags=NO_WINDOW)
+                    timeout=30, creationflags=CALM)
                 text = result.stderr.decode("utf-8", "replace")
             except (OSError, subprocess.SubprocessError):
                 text = ""
