@@ -189,6 +189,23 @@ if __name__ == "__main__":
     assert not toast.menu_stole_focus, "меню стало активным окном"
     if before:
         assert user32.GetForegroundWindow() == before, "меню отняло фокус у активного окна"
+    # Alt+Tab, Win и Ctrl+Esc при открытом меню не уводят из игры, а меню остаётся открытым
+    for mod, vk in ((0x12, 0x09), (0, 0x5B), (0x11, 0x1B)):
+        if mod:
+            user32.keybd_event(mod, 0, 0, 0)
+        user32.keybd_event(vk, 0, 0, 0)
+        user32.keybd_event(vk, 0, 2, 0)
+        if mod:
+            user32.keybd_event(mod, 0, 2, 0)
+        time.sleep(0.5)
+    assert toast.menu_keys.blocked == [0x09, 0x5B, 0x1B], ("переключение окон прошло мимо меню", toast.menu_keys.blocked)
+    assert toast.menu_open and not pressed, ("меню закрылось или нажалось само", pressed)
+    if before:
+        assert user32.GetForegroundWindow() == before, "из меню переключились на другое окно"
+    from midnightclips.hotkeys import leaves_menu
+    assert not leaves_menu(0x1B, False, True, True), "Ctrl+Shift+Esc должен открывать диспетчер задач"
+    assert not leaves_menu(0x09, False, False, False) and not leaves_menu(0x5A, True, False, False)
+    print("меню: Alt+Tab, Win и Ctrl+Esc из игры не уводят", flush=True)
     for vk in (0x34, 0x1B):   # «4» — четвёртая плитка (запись), Esc — закрыть
         user32.keybd_event(vk, 0, 0, 0)
         user32.keybd_event(vk, 0, 2, 0)

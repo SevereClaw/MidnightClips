@@ -3,6 +3,7 @@ import ctypes
 import queue
 import sys
 import threading
+import time
 
 WIN = sys.platform == "win32"
 MODS = {"alt": 0x1, "ctrl": 0x2, "shift": 0x4, "win": 0x8}
@@ -102,28 +103,45 @@ MENU_KEYS.update({0x60 + d: ("KP_%d" % d, str(d)) for d in range(1, 10)})
 REPEATABLE = {"Left", "Right", "Up", "Down"}   # стрелки при удержании идут дальше, остальное — одно нажатие
 
 
+def leaves_menu(vk, alt, ctrl, shift):
+    """Клавиши, которые уводят из игры в другое окно: Alt+Tab, Alt+Esc, Ctrl+Esc и Win.
+    Ctrl+Shift+Esc (диспетчер задач) не трогаем: это выход на крайний случай."""
+    return vk in (0x5B, 0x5C) or (vk == 0x09 and alt) or (vk == 0x1B and (alt or (ctrl and not shift)))
+
+
 class KeyGrab(threading.Thread):
     """Перехват клавиш меню, пока оно открыто поверх игры.
 
     Меню не забирает фокус: игра в полноэкранном режиме, потеряв фокус, сворачивается и
     выкидывает на рабочий стол. Поэтому клавиши берём низкоуровневым перехватчиком
     (WH_KEYBOARD_LL): нажатия цифр, стрелок, Enter, Esc и Backspace уходят в меню, а игра
-    их не получает. Остальные клавиши и всё с Alt, Ctrl или Win проходят как обычно —
-    в том числе Alt+Z, чтобы им же меню и закрывалось.
+    их не получает. Остальные клавиши и сочетания с Alt и Ctrl проходят как обычно —
+    в том числе Alt+Z, чтобы им же меню и закрывалось. Переключение окон (Alt+Tab, Win) не проходит:
+    иначе меню оставалось бы висеть поверх другого окна и держало мышь.
+
+    Страховка — как у мыши: меню перестало отвечать (heartbeat старше секунды) — переключать окна снова можно.
     """
+
+    STALE = 1.0
 
     def __init__(self, on_key):
         super().__init__(daemon=True, name="menu-keys")
         self.on_key = on_key       # on_key(keysym, char) — вызывается из потока перехвата, должна быть быстрой
         self.ok = False            # перехватчик поставлен
+        self.beat = 0.0            # окно меню живо: время последней вести (time.monotonic)
+        self.blocked = []          # для проверки: какие переключения окон не пропустили
         self._ready = threading.Event()
         self._tid = 0
         self._held = set()
+
+    def alive(self):
+        self.beat = time.monotonic()
 
     def begin(self, timeout=2.0):
         """Запустить и дождаться: True, если клавиши перехватываются."""
         if not WIN:
             return False
+        self.alive()
         self.start()
         self._ready.wait(timeout)
         return self.ok
@@ -160,6 +178,12 @@ class KeyGrab(threading.Thread):
                         if vk in self._held:
                             self._held.discard(vk)
                             return 1
+                    elif time.monotonic() - self.beat < self.STALE and leaves_menu(
+                            vk, bool(info.flags & 0x20), user32.GetAsyncKeyState(0x11) & 0x8000,
+                            user32.GetAsyncKeyState(0x10) & 0x8000):
+                        self._held.add(vk)
+                        self.blocked = (self.blocked + [vk])[-20:]
+                        return 1
                     elif vk in MENU_KEYS and not (info.flags & 0x20) and not any(   # 0x20 — зажат Alt
                             user32.GetAsyncKeyState(mod) & 0x8000 for mod in (0x11, 0x5B, 0x5C)):   # Ctrl, Win
                         keysym, char = MENU_KEYS[vk]
